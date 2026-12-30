@@ -2,6 +2,25 @@
 
 `plugin-launcher.exe` installs and removes plugins that replace parts of Windows. User docs: `README.md`, plans: `ROADMAP.md`.
 
+## Before starting a feature or bug fix
+
+When the user suggests a feature or reports a bug, check for existing work **before creating a branch or worktree or editing code**.
+
+1. Search open issues and open PRs (including drafts) in `HuhDept/WinRust`. Try the component name, symptoms,
+   expected behavior and alternative terms in English and Russian. Follow linked issues and PRs, including recent
+   merges that may already cover the request.
+2. Read relevant discussions, recent activity and the actual PR diffs and tests. Check who is working on what.
+   A bug report alone doesn't establish that a fix is underway. Compare the problem and the proposed solution
+   separately, including the root cause, affected cases and any gaps. Flag uncertainty if the approach is unclear.
+3. Give the user a brief recommendation with links to relevant issues and PRs before implementation.
+   - **Same problem and same solution** — recommend using or testing the existing work. Pause before duplicating it
+     unless the user specifically wants an independent implementation.
+   - **Partial overlap or a different solution** — explain what remains uncovered, the trade-offs and whether a
+     separate change adds value. Recommend contributing to the existing effort or pursuing a specific gap.
+   - **Issue only or no relevant match** — report what you found and proceed if implementation was requested.
+
+If the search is incomplete or unavailable, say what you couldn't verify. Don't claim there's no related work.
+
 ## Fork and pull request workflow
 
 - Start with `git status -sb`, `git remote -v` and `git worktree list`. Here `origin` is upstream
