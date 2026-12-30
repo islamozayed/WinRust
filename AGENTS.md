@@ -2,6 +2,30 @@
 
 `plugin-launcher.exe` installs and removes plugins that replace parts of Windows. User docs: `README.md`, plans: `ROADMAP.md`.
 
+## Fork and pull request workflow
+
+- Start with `git status -sb`, `git remote -v` and `git worktree list`. Here `origin` is upstream
+  (`HuhDept/WinRust`) and `fork` is `islamozayed/WinRust`. Push branches only to `fork`.
+- Keep the primary checkout on `personal`, tracking `fork/personal`. Keep personal changes and these instructions there.
+  Local `main` and `fork/main` mirror `origin/main`. When syncing them, fetch both remotes and only fast-forward.
+  Stop and inspect any divergence. Preserve existing worktrees, uncommitted work and stashes.
+- For an existing PR, use its branch and worktree. For a new upstream PR, fetch fresh upstream code and create
+  a separate worktree from `origin/main`. Choose a unique `fix/<topic>` or `feature/<topic>` and path. For example,
+
+  ```powershell
+  git fetch origin main
+  git worktree add --no-track -b fix/example .agent-notes/worktrees/example origin/main
+  ```
+
+- Work and test inside that worktree. Follow its own `AGENTS.md` files and carry these workflow rules into the session.
+  Never branch a PR from `personal` or merge `personal` into it. Port only the requested changes. Cherry-pick a commit
+  only if the entire commit belongs in the PR. Keep unrelated edits and fork-specific instructions out of the diff.
+- Before publishing, refresh `origin/main`, inspect `git status -sb`, `git log --oneline origin/main..HEAD` and
+  `git diff origin/main...HEAD`, and run `git diff --check origin/main...HEAD` plus the relevant tests below.
+  When requested, push with `git push -u fork HEAD` and open the PR from the fork's topic branch to `HuhDept/WinRust:main`.
+- Bring completed contributions into `personal` from the topic branch, checking first for changes already present.
+  Test the combined result and verify the PR diff stays isolated. Leave the primary checkout on `personal`.
+
 ## Read first, by task
 
 Nested `AGENTS.md` files are loaded by most tools when you work in that folder; if yours does not, open the file yourself.
