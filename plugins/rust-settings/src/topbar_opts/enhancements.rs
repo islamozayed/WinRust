@@ -36,7 +36,7 @@ pub(crate) fn title() -> &'static str {
 fn save(key: &str, value: u32) {
     if !reg::set_dword(KEY, key, value) {
         let msg = t!("Не удалось сохранить параметр", "Could not save setting", es: "No se pudo guardar el ajuste", ar: "تعذّر حفظ الإعداد", zh: "无法保存设置", tw: "無法儲存設定", fr: "Impossible d’enregistrer le réglage", de: "Einstellung konnte nicht gespeichert werden", tr: "Ayar kaydedilemedi", pl: "Nie udało się zapisać ustawienia");
-        unsafe { MessageBoxW(std::ptr::null_mut(), wide(msg).as_ptr(), wide(title()).as_ptr(), MB_ICONERROR); }
+        crate::confirm::notice(title(), msg);
     }
 }
 

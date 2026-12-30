@@ -15,7 +15,7 @@ pub enum Detail {
 }
 
 /// What the page keeps about one CLSID between rebuilds of the rows.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(super) struct Facts {
     pub name: String,
     pub clsid: String,
@@ -159,7 +159,8 @@ pub(super) fn facts(key: &str, clsid: &str) -> Facts {
     let m = module_of(clsid);
     let file_exists = !m.path.is_empty() && Path::new(&m.path).is_file();
     let ver = if file_exists { version_info(&m.path) } else { VersionInfo::default() };
-    let program = if file_exists && !is_system_path(&m.path) { program_of(&m.path).unwrap_or_default() } else { String::new() };
+    let program = if let Some(owner) = super::labels::owner(clsid) { owner.to_string() }
+        else if file_exists && !is_system_path(&m.path) { program_of(&m.path).unwrap_or_default() } else { String::new() };
     let name = super::display_name(key, clsid, &m.path, ver.label(), &program);
     Facts {
         name,
@@ -176,23 +177,20 @@ pub(super) fn facts(key: &str, clsid: &str) -> Facts {
     }
 }
 
-/// The line under the row title: the program it belongs to and what it does, when both are known.
-pub(super) fn subtitle(f: &Facts) -> String {
-    let mut parts: Vec<&str> = vec![];
-    if !f.program.is_empty() { parts.push(&f.program); }
-    if let Some(feature) = known::describe(&f.clsid) { parts.push(feature); }
-    parts.join(" · ")
-}
-
 /// The lines shown when the row is expanded: program, company, function (when known), file or package, version,
 /// description and registry key.
-pub(super) fn details(f: &Facts) -> Vec<Detail> {
-    let dash = || "—".to_string();
-    let mut out = vec![
-        Detail::Info(t!("Программа", "Program", ar: "البرنامج", ja: "プログラム", pt: "Programa", zh: "所属程序", es: "Programa", de: "Programm", fr: "Programme", tr: "Program", tw: "所屬程式", uk: "Програма", pl: "Program").into(), if f.program.is_empty() { dash() } else { f.program.clone() }),
-        Detail::Info(t!("Компания", "Company", ar: "الشركة", ja: "会社", pt: "Empresa", zh: "所属公司", es: "Empresa", de: "Unternehmen", fr: "Société", tr: "Şirket", tw: "所屬公司", uk: "Компанія", pl: "Firma").into(), if f.company.is_empty() { dash() } else { f.company.clone() }),
-    ];
-    if let Some(feature) = known::describe(&f.clsid) {
+pub(super) fn details(f: &Facts, title: &str, hint: &str) -> Vec<Detail> {
+    let mut out = Vec::new();
+    if !f.program.is_empty() && f.program != title {
+        out.push(Detail::Info(t!("Программа", "Program", ar: "البرنامج", ja: "プログラム", pt: "Programa", zh: "所属程序", es: "Programa", de: "Programm", fr: "Programme", tr: "Program", tw: "所屬程式", uk: "Програма", pl: "Program").into(), f.program.clone()));
+    }
+    if !f.company.is_empty() {
+        out.push(Detail::Info(t!("Компания", "Company", ar: "الشركة", ja: "会社", pt: "Empresa", zh: "所属公司", es: "Empresa", de: "Unternehmen", fr: "Société", tr: "Şirket", tw: "所屬公司", uk: "Компанія", pl: "Firma").into(), f.company.clone()));
+    }
+    if !f.name.is_empty() && f.name != title && f.name != f.description && f.name != f.key {
+        out.push(Detail::Info(t!("Зарегистрированное имя", "Registered name", ar: "الاسم المسجّل", ja: "登録名", pt: "Nome registrado", zh: "注册名称", cs: "Registrovaný název", es: "Nombre registrado", de: "Registrierter Name", fr: "Nom enregistré", tr: "Kayıtlı ad", tw: "註冊名稱", ko: "등록된 이름", uk: "Зареєстрована назва", pl: "Zarejestrowana nazwa").into(), f.name.clone()));
+    }
+    if hint.is_empty() && let Some(feature) = known::describe(&f.clsid) && feature != title {
         out.push(Detail::Info(t!("Назначение", "Function", ar: "الوظيفة", ja: "機能", pt: "Função", zh: "功能", es: "Función", de: "Funktion", fr: "Fonction", tr: "İşlev", tw: "功能", uk: "Призначення", pl: "Funkcja").into(), feature.to_string()));
     }
     if !f.path.is_empty() {
@@ -205,10 +203,10 @@ pub(super) fn details(f: &Facts) -> Vec<Detail> {
     if !f.version.is_empty() {
         out.push(Detail::Info(t!("Версия", "Version", ar: "الإصدار", ja: "バージョン", pt: "Versão", zh: "版本", es: "Versión", de: "Version", fr: "Version", tr: "Sürüm", tw: "版本", uk: "Версія", pl: "Wersja").into(), f.version.clone()));
     }
-    if !f.description.is_empty() && f.description != f.name {
+    if !f.description.is_empty() && f.description != title {
         out.push(Detail::Info(t!("Описание", "Description", ar: "الوصف", ja: "説明", pt: "Descrição", zh: "描述", es: "Descripción", de: "Beschreibung", fr: "Description", tr: "Açıklama", tw: "描述", uk: "Опис", pl: "Opis").into(), f.description.clone()));
     }
-    out.push(Detail::Info(t!("Ключ реестра", "Registry key", ar: "مفتاح التسجيل", ja: "レジストリ キー", pt: "Chave do registro", zh: "注册表键", es: "Clave del registro", de: "Registrierungsschlüssel", fr: "Clé de registre", tr: "Kayıt defteri anahtarı", tw: "登錄機碼", uk: "Ключ реєстру", pl: "Klucz rejestru").into(), if f.key.is_empty() { dash() } else { f.key.clone() }));
+    out.push(Detail::Info(t!("Ключ реестра", "Registry key", ar: "مفتاح التسجيل", ja: "レジストリ キー", pt: "Chave do registro", zh: "注册表键", es: "Clave del registro", de: "Registrierungsschlüssel", fr: "Clé de registre", tr: "Kayıt defteri anahtarı", tw: "登錄機碼", uk: "Ключ реєстру", pl: "Klucz rejestru").into(), f.key.clone()));
     out
 }
 

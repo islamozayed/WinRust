@@ -21,9 +21,9 @@ pub(crate) unsafe fn run_cmd(hwnd: HWND, label: &str, cmd: Cmd) {
             SetTimer(hwnd, MSG_TIMER, MSG_MS, None);
         };
         match cmd {
-            // destructive ones need a second click on the same row
             Cmd::Uninstall(c, _) => {
-                if once_more(label) {
+                APP.with_borrow_mut(|a| a.armed = None);
+                if confirm::uninstall(hwnd, label) {
                     say(if ext::uninstall(&c) { tf!("Запущено удаление «{}»", "Uninstalling \"{}\"", ar: "جارٍ إلغاء تثبيت \"{}\"", ja: "「{}」をアンインストールしています", pt: "Desinstalando \"{}\"", zh: "正在卸载“{}”", es: "Desinstalando «{}»", de: "„{}“ wird deinstalliert", fr: "Désinstallation de « {} »", tr: "\"{}\" kaldırılıyor", tw: "正在解除安裝「{}」", uk: "Запущено видалення «{}»", pl: "Odinstalowywanie „{}”", label) } else { tf!("Не удалось запустить удаление «{}»", "Could not start uninstalling \"{}\"", ar: "تعذر بدء إلغاء تثبيت \"{}\"", ja: "「{}」のアンインストールを開始できませんでした", pt: "Não foi possível iniciar a desinstalação de \"{}\"", zh: "无法开始卸载“{}”", es: "No se pudo iniciar la desinstalación de «{}»", de: "Deinstallation von „{}“ konnte nicht gestartet werden", fr: "Impossible de démarrer la désinstallation de « {} »", tr: "\"{}\" kaldırma işlemi başlatılamadı", tw: "無法開始解除安裝「{}」", uk: "Не вдалося запустити видалення «{}»", pl: "Nie udało się rozpocząć odinstalowywania „{}”", label) });
                 }
             }
@@ -108,7 +108,7 @@ pub(crate) unsafe fn run_cmd(hwnd: HWND, label: &str, cmd: Cmd) {
         }
         Cmd::UiFont => {
             let cur = winrust_common::style::ui_face();
-            if let Some(name) = pick_ui_font(hwnd, cur) {
+            if let Some(name) = font_picker::choose(hwnd, cur) {
                 match winrust_common::style::set_custom_ui_font(&name) {
                     Ok(()) => {
                         sync_ui_font_row(hwnd);
@@ -143,7 +143,7 @@ pub(crate) unsafe fn run_cmd(hwnd: HWND, label: &str, cmd: Cmd) {
                         }
                     }
                     Cmd::AddVideo => {
-                        if let Some(file) = sys::pick_file(hwnd, &live::filter()) {
+                        if let Some(file) = media_picker::choose(hwnd, media_picker::Media::Video) {
                             match live::add(std::path::Path::new(&file)) {
                                 Ok(()) => {
                                     let p = pages(); // the list has a new row
@@ -180,15 +180,7 @@ pub(crate) unsafe fn run_cmd(hwnd: HWND, label: &str, cmd: Cmd) {
                         }
                     }
                     Cmd::DefaultApps(app, _) => default_apps::open(hwnd, &app),
-                    Cmd::OpenShortcuts(tool) => {
-                        if !winrust_common::shortcuts::open_tool(tool) {
-                            if winrust_common::shortcuts::open_file_in_notepad() {
-                                say(t!("rust-shortcuts не установлен — файл shortcuts.txt открыт в Блокноте.", "rust-shortcuts is not installed — opened shortcuts.txt in Notepad.", ar: "rust-shortcuts غير مثبت — فُتح shortcuts.txt في المفكرة.", ja: "rust-shortcuts が未導入のため、shortcuts.txt をメモ帳で開きました。", pt: "rust-shortcuts não está instalado — shortcuts.txt aberto no Bloco de Notas.", zh: "未安装 rust-shortcuts，已用记事本打开 shortcuts.txt。", es: "rust-shortcuts no está instalado; se abrió shortcuts.txt en el Bloc de notas.", tw: "尚未安裝 rust-shortcuts，已用記事本開啟 shortcuts.txt。", uk: "rust-shortcuts не встановлено — файл shortcuts.txt відкрито в Блокноті.", fr: "rust-shortcuts n’est pas installé — shortcuts.txt a été ouvert dans le Bloc-notes.", de: "rust-shortcuts ist nicht installiert — shortcuts.txt wurde im Editor geöffnet.", tr: "rust-shortcuts yüklü değil — shortcuts.txt Not Defteri'nde açıldı.", pl: "rust-shortcuts nie jest zainstalowany — otwarto shortcuts.txt w Notatniku.").into());
-                            } else {
-                                say(t!("Установите rust-shortcuts через установщик WinRust.", "Install rust-shortcuts from the WinRust setup.", ar: "ثبّت rust-shortcuts من إعداد WinRust.", ja: "WinRust セットアップから rust-shortcuts をインストールしてください。", pt: "Instale o rust-shortcuts pelo instalador da WinRust.", zh: "请先通过 WinRust 安装程序安装 rust-shortcuts。", es: "Instala rust-shortcuts desde el instalador de WinRust.", tw: "請透過 WinRust 安裝程式安裝 rust-shortcuts。", uk: "Установіть rust-shortcuts через інсталятор WinRust.", fr: "Installez rust-shortcuts depuis le programme d’installation de WinRust.", de: "Installieren Sie rust-shortcuts über das WinRust-Setup.", tr: "rust-shortcuts'ı WinRust kurulumundan yükle.", pl: "Zainstaluj rust-shortcuts z instalatora WinRust.").into());
-                            }
-                        }
-                    }
+                    Cmd::OpenShortcuts(tool) => return shortcut_link::open(tool),
                     Cmd::EmptyBin => {
                         if ext::empty_bin(hwnd) {
                             say(t!("Корзина очищена", "Recycle Bin emptied", ar: "أُفرغت سلة المحذوفات", ja: "ごみ箱を空にしました", pt: "Lixeira esvaziada", zh: "回收站已清空", es: "Papelera de reciclaje vaciada", de: "Papierkorb geleert", fr: "Corbeille vidée", tr: "Geri Dönüşüm Kutusu boşaltıldı", tw: "資源回收筒已清空", uk: "Кошик очищено", pl: "Opróżniono Kosz").into());
@@ -277,33 +269,6 @@ pub(crate) unsafe fn sync_ui_font_row(hwnd: HWND) {
         }
     });
     unsafe { InvalidateRect(hwnd, null(), 0) };
-}
-
-/// Opens Windows' native font picker pre-seeded with `current` and returns the selected family name.
-unsafe fn pick_ui_font(hwnd: HWND, current: &str) -> Option<String> {
-    use windows_sys::Win32::{
-        Graphics::Gdi::LOGFONTW,
-        UI::Controls::Dialogs::{CF_INITTOLOGFONTSTRUCT, CF_SCREENFONTS, CHOOSEFONTW, ChooseFontW},
-    };
-    unsafe {
-        let mut lf: LOGFONTW = std::mem::zeroed();
-        lf.lfHeight = -16;
-        lf.lfWeight = 400;
-        for (dst, src) in lf.lfFaceName.iter_mut().zip(current.encode_utf16()) {
-            *dst = src;
-        }
-        let mut cf: CHOOSEFONTW = std::mem::zeroed();
-        cf.lStructSize = std::mem::size_of::<CHOOSEFONTW>() as u32;
-        cf.hwndOwner = hwnd;
-        cf.lpLogFont = &mut lf;
-        cf.Flags = CF_SCREENFONTS | CF_INITTOLOGFONTSTRUCT;
-        if ChooseFontW(&mut cf) == 0 {
-            return None;
-        }
-        let end = lf.lfFaceName.iter().position(|&c| c == 0).unwrap_or(lf.lfFaceName.len());
-        let name = String::from_utf16_lossy(&lf.lfFaceName[..end]).trim().to_string();
-        (!name.is_empty()).then_some(name)
-    }
 }
 
 #[cfg(test)]

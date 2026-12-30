@@ -8,10 +8,12 @@ use windows_sys::Win32::Globalization::{NormalizationD, NormalizeString};
 /// What a row is called; None for the pictures (they are found by the header above them).
 pub(super) fn label(row: &Row) -> Option<&str> {
     match row {
-        Row::Toggle { label, .. } | Row::Info(label, _) | Row::Progress(label, _) | Row::Cycle(label, ..) | Row::Slider(label, ..) | Row::Item(label, ..) | Row::Switch(label, ..) | Row::State(label, ..) | Row::Header(label) => Some(label),
+        Row::Toggle { label, .. } | Row::Info(label, _) | Row::Drive { label, .. } | Row::Progress(label, _) | Row::Cycle(label, ..) | Row::Slider(label, ..) | Row::Item(label, ..) | Row::Switch(label, ..) | Row::State(label, ..) | Row::Header(label) => Some(label),
         Row::Adapter(ad, _) => Some(&ad.name),
         Row::Wifi(n, _) => Some(&n.ssid),
         Row::Menu(e) => Some(&e.name),
+        Row::MenuGroup(g, ..) => Some(g.title()),
+        Row::MenuGap => None,
         Row::Optional(_, title, _) => Some(title),
         Row::Hint(inner, _) => label(inner),
         Row::Detail(_) | Row::Arrange(_) | Row::Styles(_) | Row::Walls(..) | Row::Swatches(_) | Row::Preview(_) | Row::BarPreview(..) | Row::BarPosition(_) | Row::PowerOrder | Row::BarMenuItem(..) => None,
@@ -54,7 +56,14 @@ fn rank(words: &[&str], label: &str, section: &str, page: &str) -> Option<u8> {
 
 /// Ranks a row by its label (1 or 2) or, failing that, by its hint text (3).
 fn row_rank(words: &[&str], row: &Row, name: &str, section: &str, page: &str) -> Option<u8> {
-    let hint = if let Row::Hint(_, text) = row { text.as_str() } else { "" };
+    let hint = match row {
+        Row::Hint(_, text) => text.as_str(),
+        Row::Menu(e) => {
+            if rank(words, &e.registered, section, page).is_some() { return Some(1); }
+            &e.subtitle
+        }
+        _ => "",
+    };
     rank(words, name, section, page).or_else(|| (!hint.is_empty()).then(|| rank(words, hint, name, page).map(|_| 3)).flatten())
 }
 
@@ -98,16 +107,21 @@ pub(super) fn hits_with(pages: &[Page], query: &str, visible: impl Fn(usize) -> 
             continue;
         }
         let mut section = "";
-        for row in &pg.rows {
+        for row in pg.rows.iter().flat_map(|row| {
+            let hidden = match row { Row::MenuGroup(_, _, children) => children.as_slice(), _ => &[] };
+            std::iter::once(row).chain(hidden)
+        }) {
             let Some(l) = label(row) else { continue };
-            if matches!(row, Row::Header(_)) {
+            if matches!(row, Row::Header(_) | Row::MenuGroup(..)) {
                 section = "";
             }
             if let Some(n) = row_rank(&words, row, l, section, &pg.title) {
                 hits.push((n, Hit { page, section: section.into(), name: l.into() }));
             }
-            if let Row::Header(h) = row {
-                section = h;
+            match row {
+                Row::Header(h) => section = h,
+                Row::MenuGroup(group, ..) => section = group.title(),
+                _ => {}
             }
         }
     }
@@ -125,8 +139,10 @@ pub(super) fn place(rows: &[Row], section: &str, name: &str) -> Option<usize> {
             }
             other = other.or(Some(i));
         }
-        if let Row::Header(h) = row {
-            at = h;
+        match row {
+            Row::Header(h) => at = h,
+            Row::MenuGroup(group, ..) => at = group.title(),
+            _ => {}
         }
     }
     other
@@ -135,6 +151,10 @@ pub(super) fn place(rows: &[Row], section: &str, name: &str) -> Option<usize> {
 /// Opens the page of a result with its row in view and marked.
 pub(super) unsafe fn open(hwnd: HWND, page: usize, section: String, name: String) {
     unsafe {
+        if page == SHORTCUTS_PAGE {
+            return shortcut_link::open(shortcut_link::target(&section, &name));
+        }
+        if page == MENU_PAGE { menu::Group::reveal(&section); }
         goto(hwnd, page); // reads the page's rows: the found one may be at another place now
         if page == SECURITY_PAGE {
             security::open_view(&name);

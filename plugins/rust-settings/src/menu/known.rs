@@ -17,12 +17,16 @@
 
 /// 查找 CLSID 对应的功能说明（简体/繁体中文用中文，其余语言用英文）。
 pub(super) fn describe(clsid: &str) -> Option<&'static str> {
-    let (_, zh, en) = KNOWN.iter().find(|(id, ..)| id.eq_ignore_ascii_case(clsid))?;
+    let (_, zh, en) = WINDOWS.iter().chain(KNOWN).find(|(id, ..)| id.eq_ignore_ascii_case(clsid))?;
     Some(if matches!(lang!(), winrust_common::Lang::Zh | winrust_common::Lang::ZhTw) { zh } else { en })
 }
 
 /// 数据表：`(CLSID, 中文功能说明, English description)`。修改时请同步上面的说明并保持一行一条。
-pub(super) const KNOWN: &[(&str, &str, &str)] = &[
+pub(super) fn windows(clsid: &str) -> bool {
+    WINDOWS.iter().any(|(id, ..)| id.eq_ignore_ascii_case(clsid))
+}
+
+const WINDOWS: &[(&str, &str, &str)] = &[
     // ── Windows 系统功能 ────────────────────────────────────────────────
     ("{09799AFB-AD67-11D1-ABCD-00C04FC30936}", "打开方式：选择用哪个程序打开所选文件", "Open with: choose which program opens the selected file"),
     ("{F81E9010-6EA4-11CE-A7FF-00AA003CA9F6}", "共享（授予访问权限）：传统文件共享菜单", "Share (Give access to): classic file sharing menu"),
@@ -51,6 +55,9 @@ pub(super) const KNOWN: &[(&str, &str, &str)] = &[
     ("{85BBD920-42A0-1069-A2E4-08002B30309D}", "公文包菜单（BriefcaseMenu，旧功能）", "Briefcase menu (legacy)"),
     ("{6B9228DA-9C15-419E-856C-19E768A13BDC}", "Windows 桌面小工具（旧功能）", "Windows desktop gadgets (legacy)"),
 
+];
+
+const KNOWN: &[(&str, &str, &str)] = &[
     // ── 显卡与驱动 ──────────────────────────────────────────────────────
     ("{A929C4CE-FD36-4270-B4F5-34ECAC5BD63C}", "NVIDIA：用图形处理器运行", "NVIDIA: Run with graphics processor"),
     ("{E97DEC16-A50D-49BB-AE24-CF682282E08D}", "NVIDIA：更改 OpenGL 渲染 GPU", "NVIDIA: Change OpenGL rendering GPU"),
@@ -254,13 +261,13 @@ mod tests {
     #[test]
     fn entries_are_canonical_unique_and_described() {
         let mut seen = std::collections::HashSet::new();
-        for (id, zh, en) in KNOWN {
+        for (id, zh, en) in WINDOWS.iter().chain(KNOWN) {
             assert_eq!(crate::menu::canonical_clsid(id).as_deref(), Some(*id), "CLSID 需为带花括号的大写标准写法: {id}");
             assert!(seen.insert(*id), "CLSID 重复: {id}");
             assert!(!zh.trim().is_empty(), "缺少中文功能说明: {id}");
             assert!(!en.trim().is_empty(), "missing English description: {id}");
         }
-        let (id, zh, en) = KNOWN[0];
+        let (id, zh, en) = WINDOWS[0];
         assert_eq!(describe(&id.to_lowercase()), Some(en), "tests run in the Russian language, which falls back to English");
         assert_ne!(zh, en);
         assert_eq!(describe("{11111111-2222-3333-4444-555555555555}"), None);

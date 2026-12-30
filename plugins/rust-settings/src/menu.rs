@@ -5,6 +5,9 @@
 
 mod detail;
 mod installed;
+mod groups;
+mod labels;
+pub(crate) use groups::{Group, rows};
 mod known;
 mod ui;
 
@@ -13,7 +16,7 @@ use std::{cell::RefCell, collections::HashMap};
 use windows_sys::Win32::{Foundation::ERROR_SUCCESS, System::Registry::*};
 
 pub use detail::Detail;
-pub(crate) use ui::{click, click_detail};
+pub(crate) use ui::{activate, click, click_detail, keyboard, refocus};
 
 const BLOCKED: &str = r"Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked";
 const ROOTS: [&str; 6] = ["*", "AllFilesystemObjects", "Directory", r"Directory\Background", "Folder", "Drive"];
@@ -98,15 +101,16 @@ fn blocked(root: HKEY, clsid: &str) -> bool {
 /// is expanded (program, company, function, file with its folder button, version, description, registry key).
 pub struct Entry {
     pub name: String,
-    /// Shown under the name: the program it belongs to and what it does, when known.
+    /// Only show a second line when it explains the command.
     pub subtitle: String,
+    pub registered: String,
     pub clsid: String,
     pub on: bool,
     pub details: Vec<Detail>,
 }
 
 /// Every handler once, by name. The ones blocked for all users (HKLM) are left out: they can't be turned on from here.
-pub fn entries() -> Vec<Entry> {
+pub fn entries() -> Vec<(Option<Group>, Entry)> {
     let mut seen: HashMap<String, String> = HashMap::new();
     let mut order: Vec<String> = vec![];
     for r in ROOTS {
@@ -120,7 +124,7 @@ pub fn entries() -> Vec<Entry> {
             order.push(clsid);
         }
     }
-    let mut out: Vec<Entry> = order.into_iter().map(|clsid| {
+    let mut out: Vec<(Option<Group>, Entry)> = order.into_iter().map(|clsid| {
         let key = &seen[&clsid];
         let facts = FACTS.with_borrow_mut(|cache| {
             if let Some(f) = cache.get(&clsid) { return f.clone(); }
@@ -128,26 +132,26 @@ pub fn entries() -> Vec<Entry> {
             cache.insert(clsid.clone(), f.clone());
             f
         });
-        Entry {
-            name: facts.name.clone(),
-            subtitle: detail::subtitle(&facts),
-            details: detail::details(&facts),
+        let (group, name, subtitle) = labels::present(&facts);
+        (group, Entry {
+            details: detail::details(&facts, &name, &subtitle),
+            name, subtitle, registered: facts.name.clone(),
             clsid: clsid.clone(),
             on: !blocked(HKEY_CURRENT_USER, &clsid),
-        }
+        })
     }).collect();
-    out.sort_by_key(|e| e.name.to_lowercase());
+    out.sort_by_key(|(_, e)| e.name.to_lowercase());
     out
 }
 
-pub fn set(clsid: &str, on: bool) {
+pub fn set(clsid: &str, on: bool) -> bool {
     unsafe {
         if on {
-            RegDeleteKeyValueW(HKEY_CURRENT_USER, sys::wide(BLOCKED).as_ptr(), sys::wide(clsid).as_ptr());
+            RegDeleteKeyValueW(HKEY_CURRENT_USER, sys::wide(BLOCKED).as_ptr(), sys::wide(clsid).as_ptr()) == ERROR_SUCCESS
         } else {
             let data = sys::wide("WinRust");
             let rc = RegSetKeyValueW(HKEY_CURRENT_USER, sys::wide(BLOCKED).as_ptr(), sys::wide(clsid).as_ptr(), REG_SZ, data.as_ptr() as _, (data.len() * 2) as u32);
-            debug_assert_eq!(rc, ERROR_SUCCESS);
+            rc == ERROR_SUCCESS
         }
     }
 }

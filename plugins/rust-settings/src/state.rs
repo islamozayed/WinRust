@@ -1,4 +1,4 @@
-//! Window state (`App`), thread-local UI state, page indices, layout constants, and custom message IDs.
+//! Window state (`App`), thread-local UI state, page indices, and custom message IDs.
 
 use crate::{display, ext, sidebar, types::*};
 use std::cell::RefCell;
@@ -10,9 +10,6 @@ pub(crate) const NT: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
 
 pub(crate) const CONFIRM_SECS: u32 = 15;
 pub(crate) const WM_MOUSELEAVE: u32 = 0x02A3; // not in windows-sys' enabled modules
-
-pub(crate) const PICK_ROW: i32 = 36;
-pub(crate) const PICK_MAX: usize = 8;
 
 #[derive(Default)]
 pub(crate) struct App {
@@ -51,7 +48,7 @@ pub(crate) struct App {
 thread_local! { pub(crate) static APP: RefCell<App> = RefCell::new(App::default()) }
 
 /// Words that select each page, in the order of `pages()`.
-pub(crate) const PAGE_KEYS: [&[&str]; 16] = [&["display"], &["sound"], &["power", "battery", "storage"], &["network", "wifi", "ethernet", "dns"], &["bluetooth", "airplane"], &["apps"], &["defaultapps", "default"], &["update"], &["personal", "color", "theme"], &["wallpaper", "lockscreen"], &["topbar", "taskbar", "barsettings"], &["contextmenu", "rightclick"], &["security", "defender"], &["shortcut", "hotkey", "keyboard"], &["winrust", "updater"], &["about"]];
+pub(crate) const PAGE_KEYS: [&[&str]; 17] = [&["display"], &["sound"], &["power", "battery", "storage"], &["network", "wifi", "ethernet", "dns"], &["bluetooth", "airplane"], &["apps"], &["defaultapps", "default"], &["update"], &["personal", "color", "theme"], &["wallpaper", "lockscreen"], &["topbar", "taskbar", "barsettings"], &["contextmenu", "rightclick"], &["security", "defender"], &["shortcut", "hotkey", "keyboard"], &["winrust", "updater"], &["about"], &["accessibility", "easeofaccess"]];
 
 pub(crate) const NET_PAGE: usize = 3;
 pub(crate) const BT_PAGE: usize = 4;
@@ -66,6 +63,13 @@ pub(crate) const SECURITY_PAGE: usize = 12;
 pub(crate) const SHORTCUTS_PAGE: usize = 13;
 pub(crate) const WINRUST_UPDATE_PAGE: usize = 14;
 pub(crate) const ABOUT_PAGE: usize = 15;
+pub(crate) const ACCESS_PAGE: usize = 16;
+
+/// Preserve existing launch and update IDs while keeping Accessibility in System.
+pub(crate) fn page_order(len: usize) -> impl Iterator<Item = usize> {
+    (0..len.min(BT_PAGE + 1)).chain((len > ACCESS_PAGE).then_some(ACCESS_PAGE))
+        .chain((BT_PAGE + 1..len).filter(|&i| i != ACCESS_PAGE))
+}
 
 thread_local! { pub(crate) static EXPANDED: RefCell<Option<String>> = const { RefCell::new(None) } } // the adapter whose details show
 thread_local! { pub(crate) static RADIO: std::cell::Cell<Option<(bool, bool)>> = const { std::cell::Cell::new(None) } }
@@ -83,7 +87,7 @@ impl AppOrder {
 pub(crate) static APP_ORDER: std::sync::Mutex<AppOrder> = std::sync::Mutex::new(AppOrder::Name);
 
 /// Icon and tile colour of each page, in the order of `pages()` (the coloured squares of macOS' System Settings).
-pub(crate) const ICONS: [(&str, u32); 16] = [
+pub(crate) const ICONS: [(&str, u32); 17] = [
     ("\u{E7F4}", rgb(10, 132, 255)),
     ("\u{E767}", rgb(255, 55, 95)),
     ("\u{E7E8}", rgb(48, 209, 88)),
@@ -100,17 +104,8 @@ pub(crate) const ICONS: [(&str, u32); 16] = [
     ("\u{E765}", rgb(50, 173, 230)),
     ("\u{E896}", rgb(118, 185, 0)),
     ("\u{E946}", rgb(142, 142, 147)),
+    ("\u{E776}", rgb(50, 173, 230)),
 ];
-
-pub(crate) const ROW_H: i32 = 52;
-pub(crate) const DETAIL_H: i32 = 34; // an expanded detail line of the Right-click menu page
-pub(crate) const SIDE_BTN: i32 = 34; // the button at the right end of a row: a folder or a trash can
-pub(crate) const DETAIL_INDENT: i32 = 26; // its extra left indent
-pub(crate) const HEAD_GAP: i32 = 14; // the space between two cards, inside the height of a header row
-pub(crate) const HEAD: i32 = 100; // the strip above the page: title and caption buttons
-pub(crate) const ROWS_TOP: i32 = 106;
-pub(crate) const COL_MAX: i32 = 860;
-pub(crate) const SIDE: i32 = 264; // the sidebar
 
 pub(crate) const FILL_TIMER: usize = 6;
 pub(crate) const MSG_TIMER: usize = 5;
@@ -125,4 +120,3 @@ pub(crate) const WM_ASK_DIALOG: u32 = 0x8000 + 11; // WM_APP + 11: show a modal 
 pub(crate) const APP_SEARCH: i32 = 101;
 pub(crate) const EM_LIMITTEXT: u32 = 0xC5;
 pub(crate) const EM_SETSEL: u32 = 0xB1;
-pub(crate) const EM_SETMARGINS: u32 = 0xD3;

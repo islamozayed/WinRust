@@ -2,67 +2,162 @@
 
 use super::*;
 
+fn panel_rect(cw: i32, ch: i32, dpi: i32, height: i32) -> RECT {
+    let p = |v: i32| v * dpi / 96;
+    let (cl, cr) = col(cw, dpi);
+    let w = (cr - cl - 2*p(space::CONTROL)).max(0).min(p(banner::WIDTH));
+    let left = cl + (cr - cl - w) / 2;
+    let bottom = ch - p(space::PAGE);
+    RECT { left, top: bottom - p(height), right: left + w, bottom }
+}
+
+pub(crate) fn message_rect(cw: i32, ch: i32, dpi: i32) -> RECT {
+    panel_rect(cw, ch, dpi, banner::MESSAGE_H)
+}
+
+pub(crate) struct PromptLayout {
+    pub panel: RECT,
+    pub field: RECT,
+    pub edit: RECT,
+    pub accept: RECT,
+    pub cancel: RECT,
+}
+
+pub(crate) fn prompt_layout(cw: i32, ch: i32, dpi: i32) -> PromptLayout {
+    let p = |v: i32| v * dpi / 96;
+    let panel = panel_rect(cw, ch, dpi, banner::PROMPT_HEIGHT);
+    let inner = inset(panel, p(FORM_PAD));
+    let button = |right| RECT { left: right - p(FIELD_H), top: inner.bottom - p(FIELD_H), right, bottom: inner.bottom };
+    let cancel = button(inner.right);
+    let accept = button(cancel.left - p(space::COMPACT));
+    let field = RECT { left: inner.left, right: accept.left - p(space::COMPACT), ..accept };
+    let edit = RECT { left: field.left + p(control::TEXT_PAD), right: field.right - p(control::TEXT_PAD), ..field };
+    PromptLayout { panel, field, edit, accept, cancel }
+}
+
+/// The safe action stays on the right, with a gap between the two actions even on a narrow window.
+pub(crate) fn mode_panel(cw: i32, ch: i32, dpi: i32) -> (RECT, RECT, RECT) {
+    let p = |v: i32| v * dpi / 96;
+    let panel = panel_rect(cw, ch, dpi, banner::HEIGHT);
+    let inner = inset(panel, p(FORM_PAD));
+    let w = ((inner.right - inner.left - p(space::CONTROL)) / 2).min(p(banner::ACTION_W));
+    let revert = RECT { left: inner.right - w, top: inner.bottom - p(FIELD_H), ..inner };
+    let keep = RECT { left: revert.left - p(space::CONTROL) - w, right: revert.left - p(space::CONTROL), ..revert };
+    (panel, keep, revert)
+}
+
+#[test]
+fn prompt_controls_fit_even_at_minimum_width() {
+    for dpi in [96, 106, 120, 144, 168, 192] {
+        let p = |v: i32| v * dpi / 96;
+        for w in [680, 1010, 1920] {
+            let PromptLayout { panel, field, edit, accept, cancel } = prompt_layout(p(w), p(440), dpi);
+            assert!(panel.top > p(HEAD));
+            assert_eq!(field.left - panel.left, panel.bottom - field.bottom);
+            assert_eq!(field.bottom - field.top, p(FIELD_H));
+            assert!(field.left < edit.left && edit.right < field.right && edit.right - edit.left > p(200));
+            assert!(field.right < accept.left && accept.right < cancel.left && cancel.right < panel.right);
+        }
+    }
+}
+
+#[test]
+fn mode_buttons_are_disjoint_and_within_the_banner() {
+    for dpi in [96, 120, 144, 192] {
+        for w in [680, 1010, 1920] {
+            let (panel, left, right) = mode_panel(w * dpi / 96, 440 * dpi / 96, dpi);
+            assert!(panel.left < left.left && left.right < right.left && right.right < panel.right);
+            assert!(panel.top > HEAD * dpi / 96 && left.top > panel.top && left.bottom < panel.bottom);
+        }
+    }
+}
+
+/// Lift banners and lists off the rows they cover. The sign selects the
+/// shadow direction so it falls away from the open dropdown's trigger.
+unsafe fn floating_surface(mem: HDC, r: RECT, t: &Theme, dpi: i32, list: bool, progress: f32) {
+    let p = |v| v * dpi / 96;
+    let d = if list { diameter::CONTROL } else { diameter::GROUP };
+    let rad = if t.square { 0 } else { p(d) };
+    unsafe {
+        glass::with_canvas(mem, |g| {
+            if !t.contrast {
+                let dy = p(popup::SHADOW_Y) * if progress < 0.0 { -1 } else { 1 };
+                for i in (1..=popup::SHADOW_SPREAD).rev() {
+                    let spread = p(i);
+                    let s = inset(r, -spread);
+                    let alpha = (popup::SHADOW_SPREAD + 1 - i) as f32 * if t.light { popup::LIGHT_STEP } else { popup::DARK_STEP };
+                    glass::fill_rounded_on(g, RECT { top: s.top + dy, bottom: s.bottom + dy, ..s },
+                        0, alpha * progress.abs(), if t.square { 0 } else { rad + 2 * spread });
+                }
+            } else {
+                glass::fill_rounded_on(g, inset(r, -p(text_entry::UNDERLINE)), t.fg, 1.0, rad);
+            }
+            glass::fill_rounded_on(g, r, if list { t.field() } else { t.banner() }, 1.0, rad);
+        });
+    }
+}
+
 /// The floating bar at the bottom: a display change to confirm, a prompt, or a message.
 pub(super) unsafe fn paint_bar(mem: HDC, a: &App, t: &Theme, cw: i32, ch: i32) {
     unsafe {
         let p = |v: i32| v * a.dpi / 96;
         let rd = |v: i32| if t.square { 0 } else { p(v) };
         let body = a.fonts[0];
-        let (r, e) = bar(cw, ch, a.dpi);
-        let rad = rd(14) * 2;
         if a.pending > 0 {
-            shape(mem, r, winrust_common::style::pal().accent, rad);
-            let msg = tf!("Оставить этот режим? Enter: оставить, Esc или {} с: вернуть", "Keep this mode? Enter keeps it, Esc or {} s goes back", ar: "الاحتفاظ بهذا الوضع؟ يحتفظ به Enter، ويعود Esc أو {} s", ja: "このモードを維持しますか? Enter で維持、Esc または {} 秒後に元に戻ります", pt: "Manter este modo? Enter mantém, Esc ou {} s volta ao anterior", zh: "保留此模式？按 Enter 保留，按 Esc 或 {} s 后还原", es: "¿Mantener este modo? Enter lo mantiene; Esc o {} s lo revierten", de: "Diesen Modus beibehalten? Enter: behalten, Esc oder {} s: zurücksetzen", fr: "Conserver ce mode ? Entrée pour le garder, Échap ou {} s pour revenir en arrière", tr: "Bu mod kalsın mı? Enter ile onayla; Esc veya {} sn sonra geri döner", tw: "要保留此模式嗎？按 Enter 保留，按 Esc 或等待 {} 秒後還原", uk: "Залишити цей режим? Enter: залишити, Esc або {} с: повернути", pl: "Zachować ten tryb? Enter zachowuje, Esc lub upływ {} s przywraca poprzedni", a.pending);
-            text(mem, body, &msg, RECT { left: r.left + p(18), right: r.right - p(18), ..r }, t.on_accent, DT_LEFT);
+            let (panel, keep, revert) = mode_panel(cw, ch, a.dpi);
+            let msg = tf!("Вернуть прежний режим через {} с", "Reverting display changes in {} s", ar: "ستتم استعادة العرض خلال {} ث", ja: "{} 秒後に表示を元に戻します", pt: "Revertendo a tela em {} s", zh: "{} 秒后还原显示设置", cs: "Obnovení zobrazení za {} s", es: "Se restaurará la pantalla en {} s", de: "Anzeige wird in {} s zurückgesetzt", fr: "Rétablissement dans {} s", tr: "Ekran {} sn sonra geri alınacak", tw: "{} 秒後還原顯示設定", ko: "{}초 후 디스플레이 복원", uk: "Повернення попереднього режиму через {} с", pl: "Przywrócenie ekranu za {} s", a.pending);
+            let back = t!("Вернуть", "Revert", ar: "تراجع", ja: "元に戻す", pt: "Reverter", zh: "还原", cs: "Vrátit", es: "Revertir", de: "Zurücksetzen", fr: "Rétablir", tr: "Geri al", tw: "還原", ko: "되돌리기", uk: "Повернути", pl: "Przywróć");
+            let yes = t!("Сохранить", "Keep changes", ar: "حفظ التغييرات", ja: "変更を維持", pt: "Manter alterações", zh: "保留更改", cs: "Zachovat změny", es: "Mantener cambios", de: "Beibehalten", fr: "Conserver", tr: "Değişiklikleri koru", tw: "保留變更", ko: "변경 유지", uk: "Зберегти", pl: "Zachowaj zmiany");
+            floating_surface(mem, panel, t, a.dpi, false, 1.0);
+            glass::with_canvas(mem, |g| {
+                glass::fill_rounded_on(g, revert, t.banner_field(), 1.0, rd(diameter::CONTROL));
+                glass::fill_rounded_on(g, keep, t.accent, 1.0, rd(diameter::CONTROL));
+            });
+            banner_text(mem, a, t, &msg, panel, keep.top, t.fg);
+            text(mem, body, back, revert, t.fg, DT_CENTER);
+            text(mem, body, yes, keep, t.on_accent, DT_CENTER);
         } else if let Some(pr) = &a.prompt {
-            shape(mem, r, t.sep, rad);
-            shape(mem, inset(r, 1), t.card, rad);
-            shape(mem, inset(e, -p(2)), t.accent, rd(8) * 2);
-            shape(mem, e, t.bg, rd(6) * 2);
-            let ask = match pr {
-                Prompt::HotName => t!("Имя сети точки доступа (до 32 байт)", "Hotspot network name (up to 32 bytes)", ja: "ホットスポットのネットワーク名 (32 バイトまで)", pt: "Nome da rede do hotspot (até 32 bytes)", zh: "热点网络名称（最多 32 字节）", es: "Nombre de red del punto de acceso (hasta 32 bytes)", de: "Netzwerkname des Hotspots (bis zu 32 Byte)", fr: "Nom du réseau du point d’accès (32 octets maximum)", tr: "Erişim noktası ağ adı (en fazla 32 bayt)", tw: "熱點網路名稱（最多 32 位元組）", uk: "Назва мережі точки доступу (до 32 байтів)", ar: "اسم شبكة نقطة الاتصال (حتى 32 بايت)", pl: "Nazwa sieci hotspotu (do 32 bajtów)").into(),
-                Prompt::HotPass => t!("Новый пароль точки доступа (8–63 символа, латиница)", "New hotspot password (8–63 ASCII characters)", ja: "ホットスポットの新しいパスワード (ASCII 8 ～ 63 文字)", pt: "Nova senha do hotspot (8–63 caracteres ASCII)", zh: "新的热点密码（8–63 个 ASCII 字符）", es: "Nueva contraseña del punto de acceso (8–63 caracteres ASCII)", de: "Neues Hotspot-Kennwort (8–63 ASCII-Zeichen)", fr: "Nouveau mot de passe du point d’accès (8 à 63 caractères ASCII)", tr: "Yeni erişim noktası parolası (8-63 ASCII karakter)", tw: "新熱點密碼（8–63 個 ASCII 字元）", uk: "Новий пароль точки доступу (8–63 символи, латиниця)", ar: "كلمة مرور نقطة اتصال جديدة (8–63 حرف ASCII)", pl: "Nowe hasło hotspotu (8–63 znaki ASCII)").into(),
-                Prompt::NightSchedule => t!("Ночной свет: время ЧЧ:ММ-ЧЧ:ММ (пусто: выкл.)", "Night light times: HH:MM-HH:MM (empty: off)", ja: "夜間モード: 時刻 HH:MM-HH:MM (空欄でオフ)", pt: "Luz noturna: horários HH:MM-HH:MM (vazio: desligado)", zh: "夜间模式：时间 HH:MM-HH:MM（留空：关闭）", cs: "Noční světlo: časy HH:MM-HH:MM (prázdné: vypnuto)", es: "Luz nocturna: horas HH:MM-HH:MM (vacío: desactivado)", de: "Nachtlicht: Zeiten HH:MM-HH:MM (leer: aus)", fr: "Éclairage nocturne : heures HH:MM-HH:MM (vide : désactivé)", tr: "Gece ışığı: saatler SS:DD-SS:DD (boş: kapalı)", tw: "夜間光線：時間 HH:MM-HH:MM（留空：關閉）", ko: "야간 모드: 시각 HH:MM-HH:MM (비움: 끔)", uk: "Нічне світло: час ГГ:ХХ-ГГ:ХХ (порожньо: вимк.)", ar: "أوقات الإضاءة الليلية: HH:MM-HH:MM (فارغ: إيقاف)", pl: "Godziny trybu nocnego: GG:MM-GG:MM (puste: wyłączone)").into(),
-                Prompt::Ssid => t!("Имя скрытой сети", "Hidden network name", ja: "非表示のネットワーク名", pt: "Nome da rede oculta", zh: "隐藏网络名称", es: "Nombre de la red oculta", de: "Name des ausgeblendeten Netzwerks", fr: "Nom du réseau masqué", tr: "Gizli ağ adı", tw: "隱藏網路名稱", uk: "Назва прихованої мережі", ar: "اسم شبكة مخفي", pl: "Nazwa ukrytej sieci").into(),
-                Prompt::Proxy(false) => t!("Прокси: адрес:порт (пусто: убрать)", "Proxy: host:port (empty: remove)", ja: "プロキシ: ホスト:ポート (空欄で削除)", pt: "Proxy: host:porta (vazio: remover)", zh: "代理：主机:端口（留空：移除）", es: "Proxy: host:puerto (vacío: quitar)", de: "Proxy: Host:Port (leer: entfernen)", fr: "Proxy : hôte :port (vide : supprimer)", tr: "Proxy: sunucu:port (boş bırak: kaldır)", tw: "Proxy：主機:連接埠（留空：移除）", uk: "Проксі: адреса:порт (порожньо: прибрати)", ar: "الوكيل: host:port (فارغ: إزالة)", pl: "Proxy: host:port (puste: usuń)").into(),
-                Prompt::Proxy(true) => t!("Адрес скрипта PAC (пусто: убрать)", "PAC script address (empty: remove)", ja: "PAC スクリプトのアドレス (空欄で削除)", pt: "Endereço do script PAC (vazio: remover)", zh: "PAC 脚本地址（留空：移除）", es: "Dirección del script PAC (vacío: quitar)", de: "Adresse des PAC-Skripts (leer: entfernen)", fr: "Adresse du script PAC (vide : supprimer)", tr: "PAC betiği adresi (boş bırak: kaldır)", tw: "PAC 指令碼位址（留空：移除）", uk: "Адреса скрипту PAC (порожньо: прибрати)", ar: "عنوان برنامج PAC النصي (فارغ: إزالة)", pl: "Adres skryptu PAC (puste: usuń)").into(),
-                Prompt::Dns(_) => t!("DNS: основной, запасной (пусто: DHCP)", "DNS: primary, secondary (empty: DHCP)", ar: "DNS: الأساسي، الثانوي (فارغ: DHCP)", ja: "DNS: 優先、代替 (空欄: DHCP)", pt: "DNS: primário, secundário (vazio: DHCP)", zh: "DNS：首选、备用（留空：DHCP）", cs: "DNS: primární, sekundární (prázdné: DHCP)", es: "DNS: primario, secundario (vacío: DHCP)", de: "DNS: primär, sekundär (leer: DHCP)", fr: "DNS\u{00a0}: primaire, secondaire (vide\u{00a0}: DHCP)", tr: "DNS: birincil, ikincil (boş: DHCP)", tw: "DNS：主要、次要（留空：DHCP）", ko: "DNS: 기본, 보조 (비움: DHCP)", uk: "DNS: основний, запасний (порожньо: DHCP)", pl: "DNS: podstawowy, zapasowy (puste: DHCP)").into(),
-                Prompt::Ipv4(_) => t!("IPv4/префикс, шлюз (связь прервётся на 1-2 с)", "IPv4/prefix, gateway (drops connection for 1-2 s)", ar: "IPv4/البادئة، البوابة (ينقطع الاتصال 1-2 ث)", ja: "IPv4/プレフィックス、ゲートウェイ (1-2秒切断されます)", pt: "IPv4/prefixo, gateway (a conexão cai por 1-2 s)", zh: "IPv4/前缀，网关（应用时会短暂断网 1-2 秒）", cs: "IPv4/prefix, brána (připojení se na 1-2 s přeruší)", es: "IPv4/prefijo, puerta de enlace (se corta 1-2 s)", de: "IPv4/Präfix, Gateway (Verbindung bricht 1-2 s ab)", fr: "IPv4/préfixe, passerelle (coupure de 1-2 s)", tr: "IPv4/önek, ağ geçidi (bağlantı 1-2 sn kesilir)", tw: "IPv4/首碼，閘道（套用時會短暫斷線 1-2 秒）", ko: "IPv4/접두사, 게이트웨이 (1-2초간 연결이 끊깁니다)", uk: "IPv4/префікс, шлюз (зв'язок перерветься на 1-2 с)", pl: "IPv4/prefiks, brama (połączenie przerwie się na 1-2 s)").into(),
-                Prompt::EapUser(n) => tf!("Имя пользователя для «{}» (домен\\имя)", "User name for \"{}\" (domain\\name)", ja: "「{}」のユーザー名 (ドメイン\\名前)", pt: "Nome de usuário para \"{}\" (domínio\\nome)", zh: "“{}”的用户名（域\\用户名）", es: "Nombre de usuario para «{}» (dominio\\nombre)", de: "Benutzername für „{}“ (Domäne\\Name)", fr: "Nom d’utilisateur pour « {} » (domain\\name)", tr: "\"{}\" için kullanıcı adı (etki alanı\\ad)", tw: "「{}」的使用者名稱（網域\\名稱）", uk: "Ім'я користувача для «{}» (домен\\ім'я)", ar: "اسم المستخدم لـ\"{}\" (domain\\name)", pl: "Nazwa użytkownika dla „{}” (domena\\nazwa)", n.ssid),
-                Prompt::EapPass(n, _) => tf!("Пароль «{}»", "Password for \"{}\"", ja: "「{}」のパスワード", pt: "Senha de \"{}\"", zh: "“{}”的密码", es: "Contraseña para «{}»", de: "Kennwort für „{}“", fr: "Mot de passe pour « {} »", tr: "\"{}\" için parola", tw: "「{}」的密碼", uk: "Пароль «{}»", ar: "كلمة المرور لـ\"{}\"", pl: "Hasło do „{}”", n.ssid),
-                Prompt::Key(n, true) => tf!("Пароль «{}» (пусто: открытая)", "Password for \"{}\" (empty: open)", ja: "「{}」のパスワード (空欄: オープン)", pt: "Senha de \"{}\" (vazio: aberta)", zh: "“{}”的密码（留空：开放网络）", es: "Contraseña para «{}» (vacía: red abierta)", de: "Kennwort für „{}“ (leer: offen)", fr: "Mot de passe pour « {} » (vide : réseau ouvert)", tr: "\"{}\" için parola (boş bırakın: açık ağ)", tw: "「{}」的密碼（留空：開放式網路）", uk: "Пароль «{}» (порожньо: відкрита)", ar: "كلمة المرور لـ\"{}\" (فارغ: مفتوحة)", pl: "Hasło do „{}” (puste: sieć otwarta)", n.ssid),
-                Prompt::Key(n, false) => tf!("Пароль «{}»", "Password for \"{}\"", ja: "「{}」のパスワード", pt: "Senha de \"{}\"", zh: "“{}”的密码", es: "Contraseña para «{}»", de: "Kennwort für „{}“", fr: "Mot de passe pour « {} »", tr: "\"{}\" için parola", tw: "「{}」的密碼", uk: "Пароль «{}»", ar: "كلمة المرور لـ\"{}\"", pl: "Hasło do „{}”", n.ssid),
-            };
-            let mut label = RECT { left: r.left + p(18), right: e.left - p(14), ..r };
-            if matches!(pr, Prompt::Ipv4(_)) || matches!((pr, &a.msg), (Prompt::Dns(_), Some(_))) {
-                use winrust_common::dwrite::{draw_text, measure_text};
-                label.top += p(4);
-                label.bottom -= p(4);
-                let shown = a.msg.as_deref().unwrap_or(&ask);
-                let color = if a.msg.is_some() { winrust_common::style::BAD } else { t.fg };
-                let flags = DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS;
-                SetBkMode(mem, TRANSPARENT as _);
-                // A narrow window may need the smaller hint font to fit wrapped prompt text or errors beside the edit.
-                for font in [body, a.fonts[3]] {
-                    SelectObject(mem, font as _);
-                    let h = measure_text(mem, shown, label.right - label.left, flags).1;
-                    if h <= label.bottom - label.top {
-                        label.top += (label.bottom - label.top - h) / 2;
-                        break;
-                    }
-                }
-                draw_text(mem, shown, label, color, flags);
-            } else {
-                text(mem, body, a.msg.as_deref().unwrap_or(&ask), label, if a.msg.is_some() { winrust_common::style::BAD } else { t.fg }, DT_LEFT);
-            }
+            let mut layout = prompt_layout(cw, ch, a.dpi);
+            let header = prompt::measure(mem, a, pr, &mut layout.panel);
+            let PromptLayout { panel, field, accept, cancel, .. } = layout;
+            floating_surface(mem, panel, t, a.dpi, false, 1.0);
+            glass::with_canvas(mem, |g| {
+                glass::edit_on(g, field, t, a.dpi, GetFocus() == a.edit as HWND, t.banner_field());
+                glass::fill_rounded_on(g, accept, t.accent, 1.0, rd(diameter::CONTROL));
+                glass::fill_rounded_on(g, cancel, t.banner_field(), 1.0, rd(diameter::CONTROL));
+            });
+            let mut ink = Ink::new(panel, 1.0);
+            header.paint(&mut ink, t);
+            ink.icon(glyph_size::BUTTON, "\u{E73E}", accept, t.on_accent, DT_CENTER);
+            ink.icon(glyph_size::CHEVRON, "\u{E711}", cancel, t.fg, DT_CENTER);
+            ink.flush(mem, panel, a.dpi, &a.fonts);
         } else if let Some(m) = &a.msg {
-            shape(mem, r, t.sep, rad);
-            shape(mem, inset(r, 1), t.card, rad);
-            let dot = p(8);
-            let cy = (r.top + r.bottom) / 2;
-            shape(mem, RECT { left: r.left + p(18), top: cy - dot / 2, right: r.left + p(18) + dot, bottom: cy + dot / 2 }, if a.connecting.is_some() { t.accent } else { t.dim }, rd(dot));
-            text(mem, body, m, RECT { left: r.left + p(36), right: r.right - p(18), ..r }, t.fg, DT_LEFT);
+            let r = message_rect(cw, ch, a.dpi);
+            floating_surface(mem, r, t, a.dpi, false, 1.0);
+            banner_text(mem, a, t, m, r, r.bottom - p(FORM_PAD), t.fg);
         }
+    }
+}
+
+/// Leave two lines for longer translated instructions and validation errors.
+unsafe fn banner_text(mem: HDC, a: &App, t: &Theme, shown: &str, panel: RECT, end: i32, color: u32) {
+    use winrust_common::dwrite::{draw_text, measure_text};
+    let p = |v| v * a.dpi / 96;
+    let color = winrust_common::ui::legible(color, t.banner(), surface::TEXT_TARGET);
+    let mut label = inset(panel, p(FORM_PAD));
+    label.bottom = (label.top + p(banner::LABEL)).min(end);
+    let flags = DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS;
+    unsafe {
+        SetBkMode(mem, TRANSPARENT as _);
+        for font in [a.fonts[0], a.fonts[3]] {
+            SelectObject(mem, font as _);
+            let h = measure_text(mem, shown, label.right - label.left, flags).1;
+            if h <= label.bottom - label.top {
+                label.top += (label.bottom - label.top - h) / 2;
+                break;
+            }
+        }
+        draw_text(mem, shown, label, color, flags);
     }
 }
 
@@ -73,49 +168,42 @@ pub(super) unsafe fn paint_pick(mem: HDC, a: &App, t: &Theme, cw: i32, ch: i32) 
         let rd = |v: i32| if t.square { 0 } else { p(v) };
         if let (Some((pr, n, down)), Some(pk)) = (pick_geom(a, cw, ch), a.pick.as_ref()) {
             let k = if winrust_common::motion::enabled() {
-                let k = (pk.t0.elapsed().as_secs_f32() / 0.18).min(1.0);
+                let k = (pk.t0.elapsed().as_secs_f32() * 1000.0 / popup::OPEN_MS as f32).min(1.0);
                 k * k * (3.0 - 2.0 * k)
             } else {
                 1.0 // animation effects off: the list is open whole from its first frame
             };
             let hh = ((pr.bottom - pr.top) as f32 * (0.35 + 0.65 * k)) as i32;
             let r = if down { RECT { bottom: pr.top + hh, ..pr } } else { RECT { top: pr.bottom - hh, ..pr } };
-            let rad = rd(12) * 2;
-            glass::with_canvas(mem, |g| {
-                for n in [5, 3, 1] {
-                    // a soft shadow, a little lower than the list
-                    let s = inset(r, -p(n));
-                    glass::fill_rounded_on(g, RECT { top: s.top + p(3), bottom: s.bottom + p(3), ..s }, 0, if t.light { 0.05 } else { 0.13 }, if t.square { 0 } else { rad + 2 * p(n) });
-                }
-            });
-            shape(mem, r, t.sep, rad);
-            shape(mem, inset(r, 1), t.card, rad);
+            let surface = t.field();
+            floating_surface(mem, r, t, a.dpi, true, if down { k } else { -k });
             let saved = SaveDC(mem);
-            IntersectClipRect(mem, r.left, r.top + p(2), r.right, r.bottom - p(2));
-            let off = if down { 0 } else { r.top - pr.top }; // unfolding upward: the items ride with the top edge
-            let mut ink = Ink::new(RECT { top: r.top + p(2), bottom: r.bottom - p(2), ..r }, 1.0);
+            IntersectClipRect(mem, r.left, r.top + p(popup::GAP / 2), r.right, r.bottom - p(popup::GAP / 2));
+            let mut ink = Ink::new(RECT { top: r.top + p(popup::GAP / 2), bottom: r.bottom - p(popup::GAP / 2), ..r }, 1.0);
+            let tone = |c: u32| mix(surface, c, k);
             for j in 0..n {
                 let idx = pk.top + j;
-                let ir = RECT { left: pr.left + p(6), top: pr.top + off + p(6 + PICK_ROW * j as i32), right: pr.right - p(6), bottom: pr.top + off + p(6 + PICK_ROW * (j as i32 + 1)) };
-                let tone = |c: u32| mix(t.card, c, k);
+                let ir = RECT { left: pr.left + p(popup::PAD), top: pr.top + popup::item_edge(j, a.dpi), right: pr.right - p(popup::PAD), bottom: pr.top + popup::item_edge(j + 1, a.dpi) };
+                let focused = pk.hover == Some(idx) && (pk.keyboard || t.contrast);
                 if pk.hover == Some(idx) {
-                    shape(mem, ir, tone(t.hover), rd(8) * 2);
+                    shape(mem, ir, if focused { tone(t.accent) } else { mix(surface, t.fg, surface::OPTION_HOVER * k) }, rd(diameter::MENU_ITEM));
                 }
                 let sel = pk.cur == Some(idx);
-                ink.body(14.5, &pk.items[idx], RECT { left: ir.left + p(12), right: ir.right - p(36), ..ir }, tone(if sel { t.accent } else { t.fg }), DT_LEFT);
+                ink.body(type_scale::BODY, &pk.items[idx], RECT { left: pr.left + p(control::TEXT_PAD), right: pr.right - p(control::ICON_SLOT), ..ir }, tone(if focused { t.on_accent } else { t.fg }), DT_LEFT);
                 if sel {
-                    ink.icon(13.0, "\u{E73E}", RECT { right: ir.right - p(12), ..ir }, tone(t.accent), DT_RIGHT);
+                    ink.icon(glyph_size::CHECK, "\u{E73E}", RECT { left: pr.right - p(control::ICON_SLOT), right: pr.right, ..ir }, tone(if focused { t.on_accent } else { t.accent }), DT_CENTER);
                 }
             }
             // a thin scroll thumb when not everything fits
             let total = pk.items.len();
             if total > n {
-                let (th, tt) = (r.bottom - r.top - p(16), r.top + p(8));
+                let (th, tt) = (r.bottom - r.top - p(2 * space::COMPACT), r.top + p(space::COMPACT));
                 let (a0, a1) = (tt + th * pk.top as i32 / total as i32, tt + th * (pk.top + n) as i32 / total as i32);
-                shape(mem, RECT { left: r.right - p(6), top: a0, right: r.right - p(3), bottom: a1 }, mix(t.card, t.dim, 0.6 * k), rd(3) * 2);
+                let right = r.right - p(popup::PAD / 2);
+                shape(mem, RECT { left: right - p(scrollbar::WIDTH), top: a0, right, bottom: a1 }, tone(t.dim), rd(scrollbar::WIDTH));
             }
             RestoreDC(mem, saved);
-            ink.flush(mem, r, a);
+            ink.flush(mem, r, a.dpi, &a.fonts);
         }
     }
 }

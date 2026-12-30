@@ -3,6 +3,8 @@
 
 use super::*;
 
+pub(super) const PROMPT_EDIT: i32 = 4131;
+
 pub(super) unsafe fn close_prompt(hwnd: HWND) {
     unsafe {
         let ed = APP.with_borrow_mut(|a| {
@@ -33,15 +35,15 @@ pub(super) unsafe fn open_prompt(hwnd: HWND, pr: Prompt) {
         let mut rc: RECT = std::mem::zeroed();
         GetClientRect(hwnd, &mut rc);
         let (dpi, font) = APP.with_borrow(|a| (a.dpi, a.fonts[0]));
-        let (_, e) = bar(rc.right, rc.bottom, dpi);
+        let e = prompt_layout(rc.right, rc.bottom, dpi).edit;
         let style = WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL as u32 | if key { ES_PASSWORD as u32 } else { 0 };
-        let ed = CreateWindowExW(0, wide("EDIT").as_ptr(), null(), style, e.left, e.top, e.right - e.left, e.bottom - e.top, hwnd, null_mut(), GetModuleHandleW(null()), null());
+        let ed = CreateWindowExW(0, wide("EDIT").as_ptr(), null(), style, e.left, e.top, e.right - e.left, e.bottom - e.top, hwnd, PROMPT_EDIT as HMENU, GetModuleHandleW(null()), null());
         if ed.is_null() {
             return;
         }
         SendMessageW(ed, WM_SETFONT, font as usize, 0);
         SendMessageW(ed, EM_LIMITTEXT, limit, 0);
-        SendMessageW(ed, EM_SETMARGINS, 3, (6 * dpi / 96 * 0x10001) as isize); // left and right
+        winrust_common::ui::place_inline_edit(ed, e, font, dpi);
         if let Prompt::Dns(prefill) | Prompt::Ipv4(prefill) = &pr {
             if !prefill.is_empty() {
                 SetWindowTextW(ed, wide(prefill).as_ptr());
@@ -82,8 +84,8 @@ pub(super) unsafe fn add_network(hwnd: HWND, n: &wifi::Net, sec: wifi::Sec, key:
     unsafe {
         // a typed name can be one Windows already knows: saving would overwrite it, and a failure would delete it
         if let Some(guid) = hidden.then(|| wifi::saved(&n.ssid, Some(&n.iface))).flatten() {
-            let text = tf!("Сеть «{}» уже сохранена.\n\nДа — заменить введённым паролем.\nНет — подключиться с сохранённым.", "\"{}\" is already saved.\n\nYes: replace it with the typed password.\nNo: connect with the saved one.", ar: "\"{}\" محفوظة بالفعل.\n\nنعم: استبدلها بكلمة المرور المكتوبة.\nلا: اتصل باستخدام المحفوظة.", ja: "「{}」は保存済みです。\n\nはい: 入力したパスワードに置き換えます。\nいいえ: 保存済みのもので接続します。", pt: "\"{}\" já está salva.\n\nSim: substituir pela senha digitada.\nNão: conectar com a salva.", zh: "“{}”已保存。\n\n是：用输入的密码替换。\n否：使用已保存的配置连接。", es: "«{}» ya está guardada.\n\nSí: reemplazarla con la contraseña escrita.\nNo: conectar con la guardada.", de: "„{}“ ist bereits gespeichert.\n\nJa: durch das eingegebene Kennwort ersetzen.\nNein: mit dem gespeicherten verbinden.", fr: "« {} » est déjà enregistré.\n\nOui : remplacer par le mot de passe saisi.\nNon : se connecter avec celui enregistré.", tr: "\"{}\" zaten kayıtlı.\n\nEvet: yazılan parolayla değiştir.\nHayır: kayıtlı olanla bağlan.", tw: "「{}」已儲存。\n\n是：以輸入的密碼取代。\n否：使用已儲存的設定連線。", uk: "Мережу «{}» уже збережено.\n\nТак — замінити введеним паролем.\nНі — підключитися зі збереженим.", pl: "Sieć „{}” jest już zapisana.\n\nTak: zastąp ją wpisanym hasłem.\nNie: połącz z użyciem zapisanego.", n.ssid);
-            match MessageBoxW(hwnd, wide(&text).as_ptr(), wide("Wi-Fi").as_ptr(), MB_YESNOCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2) {
+            let text = tf!("Сеть «{}» уже сохранена.", "\"{}\" is already saved.", ar: "\"{}\" محفوظة بالفعل.", ja: "「{}」は保存済みです。", pt: "\"{}\" já está salva.", zh: "“{}”已保存。", es: "«{}» ya está guardada.", de: "„{}“ ist bereits gespeichert.", fr: "« {} » est déjà enregistré.", tr: "\"{}\" zaten kayıtlı.", tw: "「{}」已儲存。", uk: "Мережу «{}» уже збережено.", pl: "Sieć „{}” jest już zapisana.", n.ssid);
+            match confirm::saved_network(hwnd, &text) {
                 IDYES => {}
                 answer => {
                     close_prompt(hwnd);
@@ -240,8 +242,7 @@ pub(super) unsafe fn wifi_menu(hwnd: HWND, x: i32, y: i32) {
             AppendMenuW(m, MF_STRING, 2, remove.as_ptr());
             let mut pt = POINT { x, y };
             ClientToScreen(hwnd, &mut pt);
-            winrust_common::style::menus();
-            let cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, null());
+            let cmd = context_popup::track(hwnd, m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y);
             DestroyMenu(m);
             match cmd {
                 1 => bt::connect(id, name, !connected, ping),
@@ -264,8 +265,7 @@ pub(super) unsafe fn wifi_menu(hwnd: HWND, x: i32, y: i32) {
         AppendMenuW(m, MF_STRING, 2, forget.as_ptr());
         let mut pt = POINT { x, y };
         ClientToScreen(hwnd, &mut pt);
-        winrust_common::style::menus();
-        let cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, null());
+        let cmd = context_popup::track(hwnd, m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y);
         DestroyMenu(m);
         match cmd {
             1 if n.connected => { winrust_common::portal::clear(); let _ = wifi::disconnect(&n.iface); }

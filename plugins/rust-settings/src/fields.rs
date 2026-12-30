@@ -6,9 +6,9 @@ use super::*;
 pub(super) fn search_rect(cw: i32, dpi: i32) -> (RECT, RECT) {
     let p = |n: i32| n * dpi / 96;
     let (l, right) = col(cw, dpi);
-    let width = ((right - l) / 2).min(p(320));
-    let r = RECT { left: right - width, top: p(52), right, bottom: p(84) };
-    (r, RECT { left: r.left + p(34), top: p(58), right: right - p(8), bottom: p(79) })
+    let width = ((right - l) / 2).min(p(text_entry::APPS_SEARCH_W));
+    let r = RECT { left: right - width, top: p(HEAD - space::CONTROL - FIELD_H), right, bottom: p(HEAD - space::CONTROL) };
+    (r, RECT { left: r.left + p(tokens::nav::SEARCH_ICON), top: r.top + p(text_entry::UNDERLINE), right: right - p(control::TEXT_PAD), bottom: r.bottom - p(text_entry::UNDERLINE) })
 }
 
 pub(super) unsafe fn open_app_search(hwnd: HWND) {
@@ -21,6 +21,7 @@ pub(super) unsafe fn open_app_search(hwnd: HWND) {
         let ed = CreateWindowExW(0, wide("EDIT").as_ptr(), null(), style, e.left, e.top, e.right - e.left, e.bottom - e.top, hwnd, APP_SEARCH as HMENU, GetModuleHandleW(null()), null());
         if ed.is_null() { return; }
         SendMessageW(ed, WM_SETFONT, font as usize, 0);
+        winrust_common::ui::place_inline_edit(ed, e, font, dpi);
         SendMessageW(ed, EM_LIMITTEXT, 256, 0);
         EDIT_PROC.store(SetWindowLongPtrW(ed, GWLP_WNDPROC, edit_proc as *const () as isize), std::sync::atomic::Ordering::Relaxed);
         SetFocus(ed);
@@ -72,6 +73,12 @@ fn ctrl() -> bool { unsafe { GetKeyState(VK_CONTROL as i32) < 0 && GetKeyState(V
 /// The field's own procedure, which keeps Enter and Esc (a single-line edit only beeps at them) for the window.
 pub(super) unsafe extern "system" fn edit_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
+        if matches!(msg, WM_SETFOCUS | WM_KILLFOCUS) {
+            if msg == WM_SETFOCUS {
+                APP.with_borrow_mut(|a| a.pick = None);
+            }
+            InvalidateRect(GetParent(h), null(), 0);
+        }
         if GetDlgCtrlID(h) == sidebar::NAV_SEARCH {
             match (msg, wp as u16) {
                 (WM_KEYDOWN, VK_RETURN | VK_ESCAPE | VK_UP | VK_DOWN) => { PostMessageW(GetParent(h), WM_NAV_KEY, wp, 0); return 0; }
@@ -95,7 +102,7 @@ pub(super) unsafe extern "system" fn edit_proc(h: HWND, msg: u32, wp: WPARAM, lp
         match msg {
             WM_SYSKEYDOWN if wp == VK_LEFT as usize => { PostMessageW(GetParent(h), msg, wp, lp); 0 } // back
             WM_KEYDOWN if wp == VK_RETURN as usize || wp == VK_ESCAPE as usize => {
-                PostMessageW(GetParent(h), WM_EDIT_KEY, wp, 0); // posted: the field is destroyed there
+                if lp & (1 << 30) == 0 { PostMessageW(GetParent(h), WM_EDIT_KEY, wp, h as LPARAM); } // posted: the field is destroyed there
                 0
             }
             WM_CHAR if wp == 13 || wp == 27 || (matches!(wp, 1 | 6 | 9 | 11) && GetDlgCtrlID(h) == APP_SEARCH) => 0,
@@ -109,23 +116,23 @@ pub(super) unsafe extern "system" fn edit_proc(h: HWND, msg: u32, wp: WPARAM, lp
 /// Moves the edit fields (the prompt's field, the Apps search and the sidebar search) to where the layout at `dpi` draws them.
 pub(crate) unsafe fn place_edits(hwnd: HWND, dpi: i32) {
     unsafe {
-        let ed = APP.with_borrow(|a| a.edit);
+        let (ed, font) = APP.with_borrow(|a| (a.edit, a.fonts[0]));
         let search = GetDlgItem(hwnd, APP_SEARCH);
         let nav = GetDlgItem(hwnd, sidebar::NAV_SEARCH);
         if ed != 0 || !search.is_null() || !nav.is_null() {
             let mut rc: RECT = std::mem::zeroed();
             GetClientRect(hwnd, &mut rc);
             if ed != 0 {
-                let e = bar(rc.right, rc.bottom, dpi).1;
-                MoveWindow(ed as HWND, e.left, e.top, e.right - e.left, e.bottom - e.top, 1);
+                let e = prompt_layout(rc.right, rc.bottom, dpi).edit;
+                winrust_common::ui::place_inline_edit(ed as HWND, e, font, dpi);
             }
             if !search.is_null() {
                 let e = search_rect(rc.right, dpi).1;
-                MoveWindow(search, e.left, e.top, e.right - e.left, e.bottom - e.top, 1);
+                winrust_common::ui::place_inline_edit(search, e, font, dpi);
             }
             if !nav.is_null() {
                 let e = sidebar::field(dpi);
-                MoveWindow(nav, e.left, e.top, e.right - e.left, e.bottom - e.top, 1);
+                winrust_common::ui::place_inline_edit(nav, e, font, dpi);
             }
         }
     }

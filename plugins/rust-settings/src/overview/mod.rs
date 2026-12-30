@@ -13,9 +13,7 @@ use state::{DISP, SNAP};
 pub(super) use state::{Badge, badge, read_display, refresh, set_volume, take};
 
 pub(super) const WM_SNAP: u32 = 0x8000 + 5; // WM_APP + 5: a new `Snap` is in `NEW`
-const TOP: i32 = HEAD + 20;
-const GAP: i32 = 14;
-const PAD: i32 = 16;
+use tokens::panel::{OVERVIEW_TOP as TOP, OVERVIEW_GAP as GAP, OVERVIEW_PAD as PAD};
 /// The tiles of the last card: the pages they open.
 const TILES: [usize; 4] = [SECURITY_PAGE, APPS_PAGE, MENU_PAGE, SHORTCUTS_PAGE];
 

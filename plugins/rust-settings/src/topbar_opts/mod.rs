@@ -13,7 +13,7 @@ pub(crate) mod tiler;
 pub(crate) mod sections;
 mod sections_more;
 
-pub(crate) use cards::{card_at, card_count, card_rect, click_card, close_view, go_cards, home_max_scroll, is_home, open_view, page_title, paint_home, refresh_index, subtitle, with_index};
+pub(crate) use cards::{card_at, card_count, card_rect, click_card, close_view, go_cards, home_max_scroll, is_home, open_view, page_title, paint_home, refresh_index, with_index};
 
 /// Toggle descriptors for `Op::BarFlag(id)`: `(file, inverted)`.
 /// Special IDs handled explicitly: 0 (Island), 1 (IslandHud), 47 (PrtScRegion), 49/50 (ShotClip/File), 53..=57 (clock).
@@ -85,6 +85,7 @@ const FLAGS: &[(usize, &str, bool)] = &[
     (109, "topbar-opaque-maximized.txt", false), // 1: bar turns 100% opaque while a window is maximized on its monitor (#4153)
     (110, "topbar-no-tray-line.txt", false), // 1: no hairline between the app buttons and the tray side
     (111, "topbar-record-autocopy.txt", false),
+    (112, winrust_common::startmenu::IGNORE_DOUBLE_WIN_FILE, false),
 ];
 fn appdata_dir() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(PathBuf::from)
@@ -337,7 +338,7 @@ mod tests {
     #[test]
     fn topbar_grid_fits_all_cards() {
         assert_eq!(cards::grid_cols(360), 1);
-        assert_eq!(cards::grid_cols(460), 2);
+        assert_eq!(cards::grid_cols(460), 1);
         assert_eq!(cards::grid_cols(680), 2);
         assert_eq!(cards::grid_cols(860), 2);
         assert_eq!(card_count(), 9);
@@ -548,7 +549,8 @@ mod tests {
         let (labels, _) = choices(31);
         assert_eq!(labels, ["Как у панели", "100 %", "85 %", "70 %", "55 %", "40 %", "0 %"]);
         let island_rows = sections::rows_for(cards::TopbarView::Island);
-        assert!(island_rows.iter().any(|r| matches!(r, Row::Hint(inner, _) if matches!(inner.as_ref(), Row::Cycle(_, _, Op::BarOpt(31))))));
+        assert!(matches!(island_rows.as_slice(), [Row::BarPreview(1, 0), Row::BarPreview(1, 1), Row::Header(_), ..]));
+        assert!(island_rows.iter().any(|r| matches!(r, Row::Cycle(_, _, Op::BarOpt(31)))));
         assert!(include_str!("editors.rs").contains("\"topbar-island-opacity.txt\""));
 
         // Pure encoding, index mapping, and independent resolution.
@@ -614,6 +616,16 @@ mod tests {
     }
 
     #[test]
+    fn double_win_guard_defaults_off_and_appears_in_windows() {
+        use winrust_common::startmenu;
+        assert!(FLAGS.contains(&(112, startmenu::IGNORE_DOUBLE_WIN_FILE, false)));
+        let windows = sections::rows_for(cards::TopbarView::Windows);
+        assert!(windows.iter().any(|r| matches!(r, Row::Hint(inner, hint)
+            if hint == startmenu::ignore_double_win_hint() && matches!(inner.as_ref(),
+                Row::Switch(label, _, Op::BarFlag(112)) if label == startmenu::ignore_double_win_label()))));
+    }
+
+    #[test]
     fn win_snap_flag_is_unique_defaults_off_and_in_windows_section() {
         assert_eq!(FLAGS.iter().filter(|f| f.0 == 105).count(), 1);
         assert_eq!(FLAGS.iter().filter(|f| f.1 == "topbar-win-snap.txt").count(), 1);
@@ -674,6 +686,6 @@ mod tests {
         assert_ne!(110, tiler::FLAG);
         assert!(editors::extra_flag_state(110).is_none());
         let taskbar = sections::rows_for(cards::TopbarView::Taskbar);
-        assert!(taskbar.iter().any(|r| matches!(r, Row::Hint(inner, _) if matches!(inner.as_ref(), Row::Switch(_, _, Op::BarFlag(110))))));
+        assert!(taskbar.iter().any(|r| matches!(r, Row::Switch(_, _, Op::BarFlag(110)))));
     }
 }

@@ -200,15 +200,10 @@ pub fn check(done: impl FnOnce() + Send + 'static) {
     });
 }
 
-/// Shows an update's licence terms; they are accepted only by the user's "Yes".
+/// Shows an update's licence terms; they are accepted only by explicit user confirmation.
 fn agrees(title: &str, terms: &str) -> bool {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{IDYES, MB_DEFBUTTON2, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, MessageBoxW};
-    // shortcut: a message box cannot scroll, long terms are cut; a scrolling dialog if real updates need it
-    let cut: String = terms.chars().take(2000).collect();
-    let text = tf!("{cut}\n\nПринять условия лицензии и установить?", "{cut}\n\nAccept the licence terms and install?", ar: "{cut}\n\nهل تقبل شروط الترخيص وتثبّت؟", ja: "{cut}\n\nライセンス条項に同意してインストールしますか?", pt: "{cut}\n\nAceitar os termos de licença e instalar?", zh: "{cut}\n\n接受许可条款并安装吗？", es: "{cut}\n\n¿Aceptar los términos de licencia e instalar?", de: "{cut}\n\nLizenzbedingungen akzeptieren und installieren?", fr: "{cut}\n\nAccepter les termes de la licence et installer ?", tr: "{cut}\n\nLisans koşulları kabul edilip yüklensin mi?", tw: "{cut}\n\n接受授權條款並安裝嗎？", uk: "{cut}\n\nПрийняти умови ліцензії та встановити?", pl: "{cut}\n\nZaakceptować postanowienia licencyjne i zainstalować?");
-    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
-    let flags = MB_YESNO | MB_DEFBUTTON2 | MB_SETFOREGROUND | MB_TOPMOST;
-    unsafe { MessageBoxW(std::ptr::null_mut(), wide(&text).as_ptr(), wide(title).as_ptr(), flags) == IDYES }
+    let text = t!("Принять условия лицензии и установить?", "Accept the licence terms and install?", ar: "هل تقبل شروط الترخيص وتثبّت؟", ja: "ライセンス条項に同意してインストールしますか?", pt: "Aceitar os termos de licença e instalar?", zh: "接受许可条款并安装吗？", es: "¿Aceptar los términos de licencia e instalar?", de: "Lizenzbedingungen akzeptieren und installieren?", fr: "Accepter les termes de la licence et installer ?", tr: "Lisans koşulları kabul edilip yüklensin mi?", tw: "接受授權條款並安裝嗎？", uk: "Прийняти умови ліцензії та встановити?", pl: "Zaakceptować postanowienia licencyjne i zainstalować?");
+    crate::confirm::license(title, text, terms)
 }
 
 fn succeeded(c: OperationResultCode) -> bool {

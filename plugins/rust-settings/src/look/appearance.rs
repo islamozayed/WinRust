@@ -35,6 +35,10 @@ fn theme_name() -> String {
     preset.checked_sub(1).and_then(|i| NAMES.get(i)).copied().unwrap_or_else(original).into()
 }
 
+pub(crate) fn effects_hint() -> &'static str {
+    t!("Выберите другую тему, чтобы включить эффекты", "Switch themes to enable effects", ar: "اختر سمة أخرى لتفعيل المؤثرات المرئية", ja: "別のテーマを選ぶと視覚効果を使用できます", pt: "Escolha outro tema para ativar os efeitos visuais", zh: "选择其他主题以启用视觉效果", cs: "Vizuální efekty povolíte výběrem jiného motivu", es: "Elige otro tema para activar los efectos visuales", de: "Anderes Design für visuelle Effekte wählen", fr: "Choisissez un autre thème pour activer les effets visuels", tr: "Görsel efektler için başka bir tema seçin", tw: "選取其他佈景主題以啟用視覺效果", ko: "시각 효과를 사용하려면 다른 테마를 선택하세요", uk: "Виберіть іншу тему для візуальних ефектів", pl: "Wybierz inny motyw, aby włączyć efekty wizualne")
+}
+
 fn percent(v: impl std::fmt::Display) -> String {
     if atmos::current().is_some() { format!("{v} %") } else { "—".into() }
 }

@@ -59,6 +59,10 @@ unsafe fn show_page(hwnd: HWND) {
             }
             if let Some(rows) = rows {
                 if let Some(p) = a.pages.get_mut(page) {
+                    if page == MENU_PAGE && !a.home && a.keyed.is_some() && a.keyed == a.hover {
+                        let focus = a.keyed.and_then(|i| p.rows.get(i)).and_then(|old| menu::refocus(old, &rows));
+                        (a.keyed, a.hover) = (focus, focus);
+                    }
                     p.rows = rows;
                 }
                 // the overview and the pages of cards light up a card, not a row
@@ -73,7 +77,10 @@ unsafe fn show_page(hwnd: HWND) {
 
 /// Opens page `i` (the pages that change by themselves are read fresh).
 pub(crate) unsafe fn goto(hwnd: HWND, i: usize) {
+    if i == SHORTCUTS_PAGE { return shortcut_link::open(None); }
     unsafe {
+        let mut bounds = RECT::default();
+        GetClientRect(hwnd, &mut bounds);
         close_prompt(hwnd);
         let search = GetDlgItem(hwnd, APP_SEARCH);
         if !search.is_null() {
@@ -83,6 +90,7 @@ pub(crate) unsafe fn goto(hwnd: HWND, i: usize) {
         APP.with_borrow_mut(|a| {
             (a.pick, a.armed, a.found) = (None, None, None);
             (a.page, a.scroll, a.hover, a.home) = (i, 0, None, false);
+            sidebar::reveal(a, bounds.bottom);
             a.app_query.clear();
             a.app_query_auto = false;
             if i == APPS_PAGE {
@@ -127,11 +135,13 @@ pub(crate) unsafe fn goto(hwnd: HWND, i: usize) {
 
 /// Grabs the slider `dial` whose bar runs from `l` to `r`, setting it to where it was pressed.
 pub(crate) unsafe fn start_drag(hwnd: HWND, dial: Dial, l: i32, r: i32, x: i32) {
-    if dial.level().is_none() {
-        return; // no such device: the bar is only a track
+    let Some(v) = dial.level() else { return };
+    let drag = Drag::start(dial, l, r, x, v, APP.with_borrow(|a| a.dpi));
+    if drag.offset == 0 && drag.last != v {
+        dial.set(drag.last);
+        stale();
     }
-    dial.set(slider_value(x, l, r));
-    APP.with_borrow_mut(|a| a.drag = Some(Drag { dial, l, r }));
+    APP.with_borrow_mut(|a| a.drag = Some(drag));
     unsafe { SetCapture(hwnd) };
 }
 
@@ -168,6 +178,7 @@ pub(crate) unsafe fn go_home(hwnd: HWND) {
             return;
         }
         if mini::back() { mini::restore_mini(hwnd); return; }
+        sidebar::close_search(hwnd);
         close_prompt(hwnd);
         let search = GetDlgItem(hwnd, APP_SEARCH);
         if !search.is_null() {
@@ -181,6 +192,9 @@ pub(crate) unsafe fn go_home(hwnd: HWND) {
             a.app_query_auto = false;
         });
         bt::fold();
+        // A direct launch into another page defers the rows used for overview labels.
+        fill(0);
+        fill(1);
         overview::read_display();
         overview::refresh();
         bright::refresh(ping);

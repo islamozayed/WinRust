@@ -1,4 +1,4 @@
-//! Row builders for apps, Windows Update, context menus, shortcuts, and dynamic page dispatch.
+//! Row builders for apps, Windows Update, context menus, and dynamic page dispatch.
 
 use super::*;
 
@@ -127,56 +127,7 @@ fn wu_rows_of(s: &wu::State) -> Vec<Row> {
 }
 
 pub(crate) fn menu_rows() -> Vec<Row> {
-    let mut rows = vec![
-        Row::Header(t!("Пункты программ в меню правой кнопки", "What programs add to the right-click menu", ar: "ما تضيفه البرامج إلى قائمة النقر بزر الماوس الأيمن", ja: "プログラムが右クリック メニューに追加する項目", pt: "O que os programas adicionam ao menu do botão direito", zh: "程序添加到右键菜单的项目", es: "Lo que los programas añaden al menú contextual", de: "Was Programme zum Rechtsklick-Menü hinzufügen", fr: "Quels programmes ajoutent des éléments au menu contextuel", tr: "Programların sağ tık menüsüne ekledikleri", tw: "程式新增至右鍵選單的項目", uk: "Пункти програм у меню правої кнопки", pl: "Co programy dodają do menu prawego przycisku").into()),
-        Row::Info(t!("Когда подействует", "Takes effect", ar: "يسري مفعوله", ja: "反映されるタイミング", pt: "Quando vale", zh: "生效时间", es: "Se aplica", de: "Wirksam", fr: "Prise en compte", tr: "Şu zaman uygulanır", tw: "生效時機", uk: "Коли подіє", pl: "Kiedy zadziała").into(), t!("после перезапуска проводника или входа", "after the file manager restarts or you sign in again", ar: "بعد إعادة تشغيل مدير الملفات أو تسجيل الدخول مرة أخرى", ja: "ファイル マネージャーの再起動か再サインイン後", pt: "após reiniciar o gerenciador de arquivos ou entrar de novo", zh: "重启文件管理器或重新登录后", es: "cuando se reinicia el administrador de archivos o vuelves a iniciar sesión", de: "nach einem Neustart des Dateimanagers oder erneuter Anmeldung", fr: "après le redémarrage du gestionnaire de fichiers ou une nouvelle ouverture de session", tr: "dosya yöneticisi yeniden başlayınca veya tekrar oturum açınca", tw: "重新啟動檔案管理器或重新登入後", uk: "після перезапуску Провідника або повторного входу", pl: "po ponownym uruchomieniu menedżera plików lub ponownym zalogowaniu").into()),
-    ];
-    for e in menu::entries() {
-        let open = menu::is_open(&e.clsid);
-        let details = e.details.clone();
-        rows.push(Row::Menu(e));
-        if open {
-            rows.extend(details.into_iter().map(Row::Detail));
-        }
-    }
-    rows
-}
-
-pub(crate) fn shortcuts_rows() -> Vec<Row> {
-    use winrust_common::shortcuts::{self as sc, TOOLS};
-    let installed = sc::tool_exe().is_some();
-    let custom = sc::ALL.iter().filter(|&&a| sc::get(a) != a.default()).count();
-    let status = if custom == 0 {
-        t!("По умолчанию", "Defaults", ar: "الافتراضيات", ja: "既定", pt: "Padrão", zh: "默认", es: "Predeterminados", tw: "預設", uk: "За замовчуванням", fr: "Valeurs par défaut", de: "Standardwerte", tr: "Varsayılanlar", pl: "Domyślne").into()
-    } else {
-        tf!("Изменено: {}", "Modified: {}", ar: "تاريخ التعديل: {}", ja: "変更: {}", pt: "Alterados: {}", zh: "已修改：{}", es: "Modificados: {}", tw: "已修改：{}", uk: "Змінено: {}", fr: "Modifiés : {}", de: "Geändert: {}", tr: "Değiştirilen: {}", pl: "Zmienione: {}", custom)
-    };
-    let action_label = if installed {
-        t!("Открыть настройку клавиш…", "Open WinRust Shortcuts…", ar: "فتح اختصارات WinRust…", ja: "ショートカット設定を開く…", pt: "Abrir Atalhos da WinRust…", zh: "打开快捷键设置工具…", es: "Abrir Atajos de WinRust…", tw: "開啟 WinRust 快速鍵…", uk: "Відкрити налаштування клавіш…", fr: "Ouvrir les raccourcis WinRust…", de: "WinRust-Tastenkürzel öffnen…", tr: "WinRust Kısayolları'nı aç…", pl: "Otwórz Skróty WinRust…")
-    } else {
-        t!("Открыть shortcuts.txt в Блокноте…", "Edit shortcuts.txt in Notepad…", ar: "تحرير shortcuts.txt في Notepad…", ja: "メモ帳で shortcuts.txt を編集…", pt: "Editar shortcuts.txt no Bloco de Notas…", zh: "用记事本编辑 shortcuts.txt…", es: "Editar shortcuts.txt en el Bloc de notas…", tw: "以記事本編輯 shortcuts.txt…", uk: "Відкрити shortcuts.txt у Блокноті…", fr: "Modifier shortcuts.txt dans le Bloc-notes…", de: "shortcuts.txt im Editor bearbeiten…", tr: "shortcuts.txt dosyasını Not Defteri'nde düzenle…", pl: "Edytuj shortcuts.txt w Notatniku…")
-    };
-    let mut rows = vec![
-        Row::Item(action_label.into(), status, Cmd::OpenShortcuts(None)),
-        Row::Info(
-            t!("Когда подействует", "Takes effect", ar: "يسري مفعوله", ja: "反映されるタイミング", pt: "Quando vale", zh: "生效时间", es: "Cuándo surte efecto", tw: "生效時機", uk: "Коли подіє", fr: "Prise en compte", de: "Wirksam", tr: "Şu zaman uygulanır", pl: "Kiedy zadziała").into(),
-            t!("сразу в запущенных инструментах, перезапуск не нужен", "immediately in running tools, no restart needed", ar: "فورًا في الأدوات قيد التشغيل، دون حاجة إلى إعادة التشغيل", ja: "実行中のツールに即座に反映（再起動不要）", pt: "imediatamente nas ferramentas abertas, sem reiniciar", zh: "在运行中的工具里立即生效，无需重启", es: "inmediatamente en las herramientas abiertas, sin reiniciar", tw: "立即套用至執行中的工具，無需重新啟動", uk: "одразу в запущених інструментах, перезапуск не потрібен", fr: "immédiate dans les programmes ouverts, sans redémarrage", de: "sofort in laufenden Programmen, ohne Neustart", tr: "çalışan programlarda hemen, yeniden başlatmaya gerek yok", pl: "od razu w działających narzędziach, bez ponownego uruchamiania").into(),
-        ),
-    ];
-    let tools: Vec<_> = TOOLS.into_iter().filter(|t| t.is_installed()).collect();
-    if tools.is_empty() {
-        rows.push(Row::Info(t!("Установленные инструменты", "Installed tools", ar: "الأدوات المثبّتة", ja: "インストール済みツール", pt: "Ferramentas instaladas", zh: "已安装工具", es: "Herramientas instaladas", tw: "已安裝的工具", uk: "Установлені інструменти", fr: "Programmes installés", de: "Installierte Programme", tr: "Yüklü programlar", pl: "Zainstalowane narzędzia").into(), t!("Не найдены", "None found", ar: "لم يُعثر على شيء", ja: "見つかりません", pt: "Nenhuma encontrada", zh: "未找到", es: "No se encontró ninguna", tw: "找不到項目", uk: "Не знайдено", fr: "Aucun trouvé", de: "Keine gefunden", tr: "Bulunamadı", pl: "Nie znaleziono").into()));
-        return rows;
-    }
-    for tool in tools {
-        rows.push(Row::Header(tool.name().into()));
-        for &act in &sc::ALL {
-            if act.tool() == tool {
-                rows.push(Row::Item(act.label().into(), sc::get(act).display(), Cmd::OpenShortcuts(Some(tool.id()))));
-            }
-        }
-    }
-    rows
+    menu::rows(menu::entries())
 }
 
 /// The rows of the pages that change by themselves; the others are built once.
@@ -207,7 +158,6 @@ pub(crate) fn dynamic(page: usize, apps: &mut Option<Vec<ext::App>>) -> Option<V
         TOPBAR_PAGE => Some(topbar_opts::rows()),
         MENU_PAGE => Some(menu_rows()),
         SECURITY_PAGE => Some(security::rows()),
-        SHORTCUTS_PAGE => Some(shortcuts_rows()),
         WINRUST_UPDATE_PAGE => Some(winrust_update_rows()),
         _ => None,
     }

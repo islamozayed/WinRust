@@ -56,11 +56,8 @@ fn pairing_text(code: i32) -> String {
 
 /// Asks whether the code the device shows is this one. Without the answer anyone's device in range could pose as it.
 fn pin_matches(pin: &str) -> bool {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{IDYES, MB_DEFBUTTON2, MB_ICONQUESTION, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, MessageBoxW};
     let text = tf!("PIN: {}\n\nТот же код показан на устройстве?", "PIN: {}\n\nDoes the device show the same code?", ar: "PIN: {}\n\nهل يعرض الجهاز الرمز نفسه؟", ja: "PIN: {}\n\nデバイスに同じコードが表示されていますか?", pt: "PIN: {}\n\nO dispositivo mostra o mesmo código?", zh: "PIN：{}\n\n设备上显示的是同一个代码吗？", es: "PIN: {}\n\n¿El dispositivo muestra el mismo código?", de: "PIN: {}\n\nZeigt das Gerät denselben Code?", fr: "PIN : {}\n\nL’appareil affiche-t-il le même code ?", tr: "PIN: {}\n\nCihaz aynı kodu gösteriyor mu?", tw: "PIN 碼：{}\n\n裝置上顯示的是同一組代碼嗎？", uk: "PIN: {}\n\nТакий самий код показано на пристрої?", pl: "PIN: {}\n\nCzy urządzenie pokazuje ten sam kod?", pin);
-    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
-    let flags = MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_SETFOREGROUND | MB_TOPMOST;
-    unsafe { MessageBoxW(std::ptr::null_mut(), wide(&text).as_ptr(), wide("Bluetooth").as_ptr(), flags) == IDYES }
+    crate::confirm::pin_matches(&text)
 }
 
 /// Pairs a device from `nearby`: a matching code is confirmed by the user, a PIN to type on the device is shown in the note;

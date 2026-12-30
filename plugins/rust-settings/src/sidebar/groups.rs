@@ -2,8 +2,7 @@
 
 use super::*;
 
-const GROUP_H: i32 = 22;
-pub(super) const GROUP_GAP: i32 = 6;
+pub(super) use tokens::nav::{GROUP_H, GROUP_GAP};
 
 /// Non-clickable section captions grouping the sidebar pages when search is empty.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -30,7 +29,7 @@ impl Group {
 /// Which sidebar section a page belongs to, keeping `PAGE_KEYS` / `ICONS` indices intact.
 pub(super) fn page_group(page: usize) -> Option<Group> {
     match page {
-        0..=BT_PAGE => Some(Group::System),
+        0..=BT_PAGE | ACCESS_PAGE => Some(Group::System),
         APPS_PAGE..=WU_PAGE => Some(Group::AppsUpdates),
         PERSONAL_PAGE..=MENU_PAGE => Some(Group::WinRust),
         SECURITY_PAGE..=SHORTCUTS_PAGE => Some(Group::SecurityShortcuts),
@@ -43,12 +42,35 @@ pub(super) fn page_group(page: usize) -> Option<Group> {
 #[derive(Debug, PartialEq)]
 pub(crate) enum Entry {
     Group(Group),
+    Overview,
     Item(find::Hit),
 }
 
 impl Entry {
     pub(super) fn is_item(&self) -> bool {
-        matches!(self, Entry::Item(_))
+        !matches!(self, Entry::Group(_))
+    }
+}
+
+/// The text of a line; rows with the same name are told apart by their section.
+pub(super) fn line_text(e: &find::Hit, list: &[Entry], pages: &[Page]) -> String {
+    let title = &pages[e.page].title;
+    if e.name.is_empty() {
+        title.clone()
+    } else if list.iter().filter(|o| matches!(o, Entry::Item(h) if h.name == e.name)).count() > 1 {
+        format!("{} · {}", e.name, if e.section.is_empty() { title } else { &e.section })
+    } else {
+        e.name.clone()
+    }
+}
+
+/// Keep the selected page visible when opened by search, a link or the keyboard.
+pub(crate) fn reveal(a: &mut App, height: i32) {
+    if !a.nav_query.is_empty() { return; }
+    let list = entries(&a.pages, "");
+    if a.home { a.nav_scroll = 0; return; }
+    if let Some(i) = list.iter().position(|e| matches!(e, Entry::Item(hit) if hit.page == a.page)) {
+        a.nav_scroll = scroll_to(&list, i, a.nav_scroll, height * 96 / a.dpi.max(1));
     }
 }
 
@@ -56,7 +78,7 @@ impl Entry {
 fn entry_h(entries: &[Entry], i: usize) -> i32 {
     match entries[i] {
         Entry::Group(_) => if i == 0 { GROUP_H } else { GROUP_H + GROUP_GAP },
-        Entry::Item(_) => NAV_H,
+        Entry::Overview | Entry::Item(_) => NAV_H,
     }
 }
 
@@ -100,18 +122,21 @@ pub(super) fn step_item(entries: &[Entry], picked: Option<usize>, up: bool) -> O
 /// The lines for `query`: every visible page grouped under section captions when empty, else search hits only.
 pub(super) fn entries_with(pages: &[Page], query: &str, visible: impl Fn(usize) -> bool) -> Vec<Entry> {
     if query.trim().is_empty() {
-        let mut out = Vec::with_capacity(pages.len() + 5);
+        let mut out = Vec::with_capacity(pages.len() + 6);
         let mut last = None;
-        for page in (0..pages.len()).filter(|&i| visible(i)) {
+        for page in page_order(pages.len()).filter(|&i| visible(i)) {
             if let Some(g) = page_group(page).filter(|&g| last != Some(g)) {
                 out.push(Entry::Group(g));
+                if g == Group::System { out.push(Entry::Overview); }
                 last = Some(g);
             }
             out.push(Entry::Item(find::Hit { page, section: String::new(), name: String::new() }));
         }
         return out;
     }
-    find::hits_with(pages, query, visible).into_iter().map(Entry::Item).collect()
+    let mut hits: Vec<_> = find::hits_with(pages, query, visible).into_iter().map(Entry::Item).collect();
+    if overview::title().to_lowercase().contains(&query.trim().to_lowercase()) { hits.insert(0, Entry::Overview); }
+    hits
 }
 
 pub(crate) fn entries(pages: &[Page], query: &str) -> Vec<Entry> {
@@ -129,6 +154,6 @@ pub(super) fn scroll_to(list: &[Entry], i: usize, scroll: i32, ch: i32) -> i32 {
     if i >= list.len() {
         return scroll.clamp(0, max_scroll(list, ch));
     }
-    let top = if i > 0 && matches!(list[i - 1], Entry::Group(_)) { tops[i - 1] } else { tops[i] };
+    let top = if i == 2 && matches!(list[1], Entry::Overview) { 0 } else if i > 0 && matches!(list[i - 1], Entry::Group(_)) { tops[i - 1] } else { tops[i] };
     scroll.max(NAV_TOP + tops[i + 1] + 6 + FOOT - ch).min(top).clamp(0, max_scroll(list, ch))
 }
